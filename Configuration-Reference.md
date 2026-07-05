@@ -2,6 +2,8 @@
 
 AISMixer loads the active runtime configuration from `/etc/aismixer/config.yaml` when it exists, otherwise from `config.yaml` in the current working directory.
 
+For startup and deployment behavior around this lookup order, see [Operations and Deployment](Operations-and-Deployment).
+
 The files under `examples/` in the main repository are inactive examples. They are not loaded unless an operator copies or adapts them. A direct routing update file, such as `examples/routing-update.yaml`, is not a full config; it is input for `aismixerctl replace --file`.
 
 Main repository examples:
@@ -26,7 +28,7 @@ Main repository examples:
 | `g_always_tag_single` | When true, emit TAG `g` for single-sentence output as `1-1-<gid>`. |
 | `c_preserve_ingress_c` | When true and ingress TAG `c` is valid, use that timestamp in output. |
 | `routing` | Optional static routing table loaded at startup. |
-| `control.unix` | Optional Unix-domain routing-control server configuration. |
+| `control` | Optional control-plane configuration. The currently supported nested section is `control.unix`. |
 
 ## Ingress
 

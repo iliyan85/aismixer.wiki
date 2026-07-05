@@ -2,6 +2,8 @@
 
 Runtime routing control is an optional local control plane for inspecting, replacing, or disabling the active process-local routing snapshot.
 
+For deployment workflow and socket permission guidance, see [Operations and Deployment](Operations-and-Deployment) and [Security Model](Security-Model).
+
 It is disabled unless the active configuration contains:
 
 ```yaml

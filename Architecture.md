@@ -4,6 +4,8 @@ AISMixer is organized around a continuously running data plane and an optional l
 
 The control plane is disabled by default. When enabled, it accepts local Unix-domain NDJSON requests and delegates routing changes to the same process-local `RoutingState` used by the data plane.
 
+For deployment and security boundaries, see [Operations and Deployment](Operations-and-Deployment) and [Security Model](Security-Model).
+
 ## Component Model
 
 ```text

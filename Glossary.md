@@ -20,7 +20,7 @@
 | generation | Process-local integer incremented each time routing is replaced or disabled. |
 | legacy broadcast mode | Mode used when no routing table is active; accepted output is deduplicated globally and sent to all UDP forwarders. |
 | routing mode | Mode used when a routing table is active; output is matched by `source_id` and sent to selected named targets. |
-| data plane | Runtime path that receives, extracts, assembles, deduplicates, tags, routes, and forwards AIS sentences. |
+| data plane | Runtime path that receives ingress events, captures routing decisions, extracts and assembles NMEA sentences, deduplicates output, writes TAG metadata, and forwards accepted sentences. |
 | control plane | Optional local Unix-domain routing-control path for status, replace, and disable operations. |
 | target-scoped deduplication | Routing-mode deduplication where each target ID has its own duplicate scope. |
 | `aismixerctl` | Repository-provided CLI client for the optional Unix-domain routing-control socket. Use `python3 aismixerctl.py` unless your deployment provides a global command. |

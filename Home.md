@@ -19,9 +19,20 @@ Use the main repository README for quick start and operator orientation. Use thi
 - [Architecture](Architecture)
 - [Glossary](Glossary)
 - [Data Plane](Data-Plane)
+- [TAG Handling](TAG-Handling)
+- [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
+- [Deduplication](Deduplication)
 - [Routing Model](Routing-Model)
+- [UDPSEC and nmea_sproxy](UDPSEC-and-nmea_sproxy)
 - [Runtime Routing Control](Runtime-Routing-Control)
 - [Configuration Reference](Configuration-Reference)
+
+## Operations and Security
+
+- [Operations and Deployment](Operations-and-Deployment)
+- [Security Model](Security-Model)
+- [Testing and Compatibility](Testing-and-Compatibility)
+- [Known Limitations](Known-Limitations)
 
 ## Runtime Routing Scope
 

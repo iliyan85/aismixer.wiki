@@ -2,6 +2,8 @@
 
 The data plane is the runtime path that turns transport input into tagged and deduplicated NMEA output.
 
+For secure station ingress details, see [UDPSEC and nmea_sproxy](UDPSEC-and-nmea_sproxy).
+
 ```text
 Event-level processing:
 
@@ -26,10 +28,10 @@ sentence extraction and TAG parsing
 2. The adapter builds an `IngressEvent` with an internal `source_id`, a stable `assembler_key`, optional TAG `s` aliasing data, the remote IP when available, and the raw line.
 3. `forward_loop` captures the current `RoutingState` snapshot once for the `IngressEvent`.
 4. If routing is enabled in that snapshot, AISMixer matches `IngressEvent.source_id` once and records the matched target IDs for the event. If routing is disabled, the event stays in legacy broadcast mode.
-5. AISMixer extracts AIS NMEA `!AIVDM`/`!AIVDO` sentences and reads any immediately preceding TAG block.
+5. AISMixer extracts AIS NMEA `!AIVDM`/`!AIVDO` sentences and reads any immediately preceding TAG block. See [TAG Handling](TAG-Handling).
 6. TAG `s`, `c`, and `g` values are considered for output metadata.
-7. Multipart sentences are assembled before output.
-8. Deduplication is applied globally in legacy mode, or per matched target ID in routing mode.
+7. Multipart sentences are assembled before output. See [Multipart NMEA Assembly](Multipart-NMEA-Assembly).
+8. [Deduplication](Deduplication) is applied globally in legacy mode, or per matched target ID in routing mode.
 9. AISMixer writes its output TAG block and sends the result to UDP egress targets.
 
 ## Legacy Broadcast Mode

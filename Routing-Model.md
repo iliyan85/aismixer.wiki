@@ -25,6 +25,8 @@ Canonical UDP target ID example:
 
 `source_id` and emitted TAG `s` are separate concepts. Routing uses `source_id`; TAG output uses the TAG selection logic.
 
+For trust boundaries around source IDs and TAG metadata, see [Security Model](Security-Model).
+
 ## Source IDs
 
 Plain UDP source identity is selected in this order:

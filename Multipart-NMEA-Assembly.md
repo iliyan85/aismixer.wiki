@@ -1,20 +1,41 @@
 # Multipart NMEA Assembly
 
-This page will document how aismixer handles multipart AIS NMEA 0183 messages.
+AISMixer extracts `!AIVDM` and `!AIVDO` sentences before multipart assembly. Assembly operates on NMEA sentences, not on decoded AIS payload objects.
 
-## Current scope
+## Grouping
 
-Multipart assembly is part of the current aismixer processing scope.
+A stable ingress assembler identity separates independent sources. Multipart grouping uses that assembler identity together with NMEA fragment fields, including:
 
-TODO: Document verified fragment matching, completion, and timeout behavior.
+- Total fragment count.
+- Current fragment number.
+- Sequential message ID.
+- Radio channel.
 
-## Incomplete or invalid messages
+TAG `g` is not used as the assembler key. TAG `g` is metadata for input/output grouping, while assembly uses NMEA fragment fields plus the ingress assembler identity.
 
-TODO: Document how incomplete, expired, or invalid multipart messages are
-handled.
+## Completion
 
-## Related pages
+Fragments are buffered until a complete group is available. When all fragments arrive, AISMixer releases the complete ordered group for downstream output processing.
 
-- [[Deduplication]]
-- [[Inputs and Outputs|Inputs-and-Outputs]]
-- [[Home]]
+AISMixer does not decode and merge the AIS payload into one replacement NMEA sentence. The ordered NMEA fragment sentences are forwarded through the remaining output pipeline.
+
+Malformed fragment-number fields are rejected. Incomplete groups are not forwarded as complete groups. Expired fragment state is cleaned by assembler timeout behavior.
+
+Relevant TAG `s` context from earlier fragments may be retained for the completed group.
+
+## Routing Timing
+
+`forward_loop` captures one routing snapshot and source match per `IngressEvent`.
+
+When a multipart group completes across multiple `IngressEvent` objects, output uses the routing snapshot and matched target IDs captured for the event that supplies the completing fragment.
+
+## Downstream Order
+
+```text
+multipart completion
+  -> global or target-scoped deduplication
+  -> TAG output
+  -> UDP egress
+```
+
+See also [Data Plane](Data-Plane), [TAG Handling](TAG-Handling), [Deduplication](Deduplication), and [Architecture](Architecture).
