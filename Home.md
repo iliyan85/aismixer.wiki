@@ -1,87 +1,30 @@
-# aismixer
+# AISMixer Wiki
 
-`aismixer` is a Python service for receiving, processing, and forwarding AIS
-NMEA 0183 streams. It is intended to help operators combine AIS data from
-multiple sources while producing a cleaner, more consistent stream for
-downstream consumers.
+AISMixer is a Python service for processing AIS NMEA 0183 `!AIVDM` and `!AIVDO` streams. It receives data through plain UDP ingress and authenticated UDPSEC ingress via `nmea_sproxy`, extracts AIS sentences, assembles multipart messages, handles NMEA TAG `s`/`c`/`g` metadata, deduplicates output, applies logical routing, and forwards selected traffic to named UDP targets.
 
-This wiki documents the current behavior of aismixer and separates it from
-planned features and design ideas.
+The runtime is split into a data plane and an optional control plane. The data plane handles transport ingress, normalization, routing, and UDP egress. The control plane, when explicitly enabled, lets local operators inspect, replace, or disable the process-local routing snapshot through a Unix-domain NDJSON socket.
 
-## What aismixer does
+Use the main repository README for quick start and operator orientation. Use this Wiki as the detailed reference for routing, configuration, runtime control, and architecture.
 
-The current project scope includes:
+## Links
 
-- Receiving AIS NMEA 0183 data over UDP and secure UDP.
-- Normalizing incoming NMEA sentences.
-- Assembling multipart NMEA messages.
-- Deduplicating repeated AIS messages.
-- Handling NMEA TAG information.
-- Forwarding processed data to configured outputs.
+- [Main repository](https://github.com/iliyan85/aismixer/tree/main)
+- [Main README](https://github.com/iliyan85/aismixer/blob/main/README.md)
+- [Public website](https://aismixer.net/)
+- [Examples](https://github.com/iliyan85/aismixer/tree/main/examples)
+- [`nmea_sproxy` guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)
 
-Exact behavior and configuration options are documented on the topic pages
-linked below.
+## Core Wiki Pages
 
-## Processing overview
+- [Architecture](Architecture)
+- [Glossary](Glossary)
+- [Data Plane](Data-Plane)
+- [Routing Model](Routing-Model)
+- [Runtime Routing Control](Runtime-Routing-Control)
+- [Configuration Reference](Configuration-Reference)
 
-```text
-UDP / secure UDP inputs
-          |
-          v
-  AIS NMEA processing
-  - normalization
-  - multipart assembly
-  - deduplication
-  - TAG handling
-          |
-          v
-       Forwarding
-```
+## Runtime Routing Scope
 
-This is a conceptual flow, not a guarantee of processing order. The order and
-details of individual processing steps may depend on the active configuration.
-See the dedicated pages for the documented behavior.
+Runtime routing control is opt-in. It is disabled unless `control.unix.enabled: true` is configured.
 
-## Current and planned scope
-
-### Current scope
-
-The current documentation focuses on receiving, normalizing, assembling,
-deduplicating, tagging, and forwarding AIS NMEA 0183 streams.
-
-### Planned scope
-
-A routing engine and zone-based routing are future capabilities. Pages that
-describe them must be treated as roadmap or design documentation until the
-features are implemented.
-
-## Proposed table of contents
-
-The following pages form the proposed structure of this wiki. Some links may
-point to pages that have not been written yet.
-
-### Getting started
-
-- [[Quick Start|Quick-Start]]
-- [[Configuration]]
-- [[Inputs and Outputs|Inputs-and-Outputs]]
-
-### Processing
-
-- [[TAG Handling|TAG-Handling]]
-- [[Deduplication]]
-- [[Multipart NMEA Assembly|Multipart-NMEA-Assembly]]
-- [[Secure UDP and nmea-sproxy|Secure-UDP-and-nmea-sproxy]]
-
-### Design and roadmap
-
-- [[Architecture]]
-- [[Routing Engine|Routing-Engine]] _(planned)_
-- [[Zones]] _(planned)_
-- [[Roadmap]]
-
-## Documentation status
-
-This wiki is under active development. When a page discusses behavior that is
-not yet implemented, it should identify that content explicitly as planned or
-proposed.
+Runtime routing state is process-local and non-persistent. A `routing.replace` or `routing.disable` request updates only the running AISMixer process that owns the Unix socket. It does not update `config.yaml`, does not survive restart, and does not synchronize across multiple processes.
