@@ -1,6 +1,6 @@
 # AISMixer Wiki
 
-AISMixer is a Python service for processing AIS NMEA 0183 `!AIVDM` and `!AIVDO` streams. It receives data through plain UDP ingress and authenticated UDPSEC ingress via `nmea_sproxy`, extracts AIS sentences, assembles multipart messages, handles NMEA TAG `s`/`c`/`g` metadata, deduplicates output, applies logical routing, and forwards selected traffic to named UDP targets.
+AISMixer is a Python service for processing AIS NMEA 0183 `!AIVDM` and `!AIVDO` streams. It receives data through plain UDP ingress and authenticated UDPSEC ingress via `nmea_sproxy`, captures a routing snapshot and matches the ingress `source_id`, extracts AIS sentences, assembles multipart messages, deduplicates output, constructs NMEA TAG `s`/`c`/`g` metadata, and forwards accepted traffic to UDP targets.
 
 The runtime is split into a data plane and an optional control plane. The data plane handles transport ingress, normalization, routing, and UDP egress. The control plane, when explicitly enabled, lets local operators inspect, replace, or disable the process-local routing snapshot through a Unix-domain NDJSON socket.
 
