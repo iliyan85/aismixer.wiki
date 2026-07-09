@@ -1,8 +1,10 @@
 # Deduplication
 
-Deduplication is near-real-time stream suppression. It is not persistent storage and does not provide long-term replay history.
+Deduplication is near-real-time stream suppression. It is in-memory only; it is not persistent storage and does not provide long-term replay history.
 
-AISMixer applies deduplication to accepted NMEA output sentences after multipart completion and before outbound TAG construction. Duplicate state is kept in a TTL-based in-memory cache. The currently exposed configuration does not provide an operator-facing duration setting for that cache.
+AISMixer applies deduplication after multipart completion and before outbound TAG construction.
+
+Both `!AIVDM` and `!AIVDO` sentences enter deduplication through the same direct AISMixer pipeline after extraction and any required multipart assembly.
 
 ## Legacy Broadcast Mode
 
@@ -20,6 +22,8 @@ Matched target IDs come from the routing decision captured for the `IngressEvent
 
 ## Boundaries
 
-Deduplication compares output sentence identity within the active in-memory cache. It does not compare geographic position semantically, decode vessels, detect spoofing, or provide long-term history.
+Deduplication compares output sentence identity in an in-memory TTL cache. It does not decode vessel positions, compare payloads semantically, detect spoofing, or provide durable history.
 
-See also [Data Plane](Data-Plane), [Routing Model](Routing-Model), [Multipart NMEA Assembly](Multipart-NMEA-Assembly), and [Known Limitations](Known-Limitations).
+`nmea_sproxy` does not deduplicate. It forwards extracted sentences from one local input to one configured output.
+
+See also [Routing Engine](Routing-Engine), [Multipart NMEA Assembly](Multipart-NMEA-Assembly), and [Roadmap](Roadmap).

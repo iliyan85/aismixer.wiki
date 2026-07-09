@@ -12,22 +12,23 @@ Do not hardcode a test count in documentation or release notes; the suite change
 
 The current test suite covers:
 
-- Multipart assembly.
-- TAG handling.
-- Metadata writer and cleaner behavior.
-- UDPSEC helpers and session behavior.
-- Source identity and target identity helpers.
-- Routing-table compilation.
-- Logical zone set operations.
-- Global and target-scoped deduplication.
-- Routing snapshots and generations.
-- Runtime routing integration.
-- Control service behavior.
-- Versioned JSON protocol.
-- Unix transport.
-- Unix client.
-- `aismixerctl`.
-- Runtime lifecycle behavior.
+- multipart assembly;
+- TAG handling;
+- metadata writer and cleaner behavior;
+- UDPSEC helpers and session behavior;
+- source and target identity helpers;
+- routing-table compilation;
+- logical zone set operations;
+- global and target-scoped deduplication;
+- routing snapshots and generations;
+- runtime routing integration;
+- control service behavior;
+- versioned JSON protocol;
+- Unix transport and client;
+- `aismixerctl`;
+- endpoint ACLs and source binding;
+- AISMixer lifecycle scripts;
+- `nmea_sproxy` service layout, serial input, output adapters, and lifecycle scripts.
 
 ## Platform Behavior
 
@@ -37,17 +38,13 @@ Unix-domain control sockets require POSIX support. Unix listener integration tes
 
 Production control-socket verification should be performed on Linux, WSL, Raspberry Pi OS, or another POSIX environment with asyncio Unix-socket support.
 
-Focused POSIX control-socket run:
+## Compatibility Notes
 
-```bash
-python -m pytest \
-  tests/test_routing_control_unix.py \
-  tests/test_routing_control_unix_client.py \
-  tests/test_runtime_control.py \
-  -q -ra
-```
+`nmea_sproxy` serial input supports Linux-style serial paths and Windows COM names in manual mode. The systemd installer is Linux-oriented.
 
-## Documentation and Change Checks
+Direct AISMixer runtime tests cover `!AIVDM` and `!AIVDO` forwarding, including single-fragment `!AIVDO`, multipart `!AIVDO`, and routing-mode `!AIVDO`. `nmea_sproxy` tests also confirm extraction of both sentence types.
+
+## Documentation Checks
 
 For wiki or Markdown-only changes, run:
 
@@ -55,8 +52,4 @@ For wiki or Markdown-only changes, run:
 git diff --check
 ```
 
-For Python changes in the main repository, optional syntax checks can use `py_compile` on changed modules. For configuration examples, parse YAML and, where relevant, validate routing examples against the available target IDs.
-
-This page does not claim a GitHub Actions workflow. Verify CI status from the repository itself when needed.
-
-See [Operations and Deployment](Operations-and-Deployment) and [Known Limitations](Known-Limitations).
+For Python changes in the main repository, use the main repository test suite and any focused syntax or YAML checks relevant to the change.

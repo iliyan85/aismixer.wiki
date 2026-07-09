@@ -1,10 +1,8 @@
 # Runtime Routing Control
 
-Runtime routing control is an optional local control plane for inspecting, replacing, or disabling the active process-local routing snapshot.
+Runtime routing control is an opt-in local Unix-domain control plane for inspecting, replacing, or disabling the active process-local routing snapshot.
 
-For deployment workflow and socket permission guidance, see [Operations and Deployment](Operations-and-Deployment) and [Security Model](Security-Model).
-
-It is disabled unless the active configuration contains:
+It is disabled unless explicitly enabled:
 
 ```yaml
 control:
@@ -17,63 +15,74 @@ control:
 
 Adding `control:` or `control.unix:` without `enabled: true` does not enable the server.
 
-## Transport
-
-The current transport is a POSIX Unix-domain socket using newline-delimited JSON frames. Normal framing is one JSON object followed by a newline. A final frame terminated by EOF is also accepted, but transports send newline-terminated frames under normal operation.
-
-The socket parent directory must already exist. AISMixer does not currently create `/run/aismixer`, and installer/systemd provisioning for that runtime directory is not yet automatic.
-
-Filesystem ownership, group, and mode on the socket path are the current authorization boundary. There are no application-level authentication tokens.
-
 ## Protocol
 
-The routing-control protocol is versioned JSON. Current protocol version is `1`.
+The transport is a POSIX Unix-domain socket using newline-delimited JSON frames. The routing-control protocol is versioned. Current protocol version is `1`.
 
 Supported methods:
 
 | Method | Purpose |
 |---|---|
 | `routing.status` | Return generation, enabled flag, zone names, route names, and target IDs. |
-| `routing.replace` | Compile and atomically install a candidate routing section. |
+| `routing.replace` | Compile, validate, and atomically install a candidate routing section. |
 | `routing.disable` | Atomically install a disabled routing snapshot and return to legacy broadcast mode. |
 
-Every request carries a `request_id`. Responses return the same `request_id` so clients can correlate replies.
-
-`routing.replace` and `routing.disable` may include `expected_generation`. This is optimistic concurrency control. If the running generation differs, the server rejects the request with `stale_generation` and includes the expected and actual generation numbers.
+Every request carries a `request_id`. Responses return the same ID.
 
 ## Replacement Semantics
 
-`routing.replace` compiles and validates the full candidate routing section before changing runtime state. If compilation fails, the active snapshot remains unchanged.
+`routing.replace` validates the full candidate routing section before changing runtime state. If validation fails, the active snapshot remains unchanged.
 
-If validation succeeds and the optional generation check passes, `RoutingState` atomically replaces the active immutable `RoutingTable` snapshot and increments the process-local generation.
+Successful `routing.replace` and `routing.disable` operations replace the immutable routing snapshot and increment the process-local generation.
 
-The replacement is not persistent. It does not update `config.yaml`, does not write a routing file, and disappears after process restart.
+`expected_generation` is optional optimistic concurrency control. If the running generation differs, the server rejects the update with `stale_generation` and returns both expected and actual generation values.
 
-## Process Scope
+The CLI does not automatically retry stale updates. Operators should fetch fresh status and intentionally retry with the current generation.
 
-Runtime control operates inside one running AISMixer process. Multiprocessing coordination, cross-process synchronization, and IPC are not implemented.
+Runtime changes affect the next `IngressEvent`. They do not alter an event already being processed.
 
-`forward_loop` captures one routing snapshot per `IngressEvent`, so a successful control update affects subsequent events only.
+## Process And Persistence Scope
 
-## CLI Examples
+Runtime routing state is process-local and non-persistent. It is not written back to `config.yaml`, does not survive restart, and does not synchronize across multiple AISMixer processes.
 
-Do not assume a globally installed `aismixerctl` command yet. From a repository checkout or copied service directory, use `python3 aismixerctl.py`.
+Runtime routing updates do not dynamically create or remove ingress or egress adapters. Replacement is validated against target IDs already available in the running process.
+
+## Installed CLI
+
+The installed wrapper is `/usr/local/bin/aismixerctl`. Its default socket is `/run/aismixer/control.sock`.
 
 ```bash
-python3 aismixerctl.py --socket /run/aismixer/control.sock status
+aismixerctl status
 ```
 
 ```bash
-python3 aismixerctl.py --socket /run/aismixer/control.sock replace --file examples/routing-update.yaml --expected-generation 3
+aismixerctl replace \
+  --file /path/to/routing-update.yaml
 ```
 
 ```bash
-python3 aismixerctl.py --socket /run/aismixer/control.sock disable --expected-generation 4
+aismixerctl disable
 ```
 
-`replace --file` accepts either a full config containing top-level `routing:` or a direct routing update file containing top-level `zones:` and `routes:`.
+Use `--socket` to override the default:
 
-See:
+```bash
+aismixerctl --socket /custom/control.sock status
+```
 
-- [examples/config-routing-control.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/config-routing-control.yaml)
-- [examples/routing-update.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/routing-update.yaml)
+`replace --file` accepts either a full config containing top-level `routing:` or a direct routing section containing only `zones:` and `routes:`. `routing: null` is not a replacement request; use `disable`.
+
+## Runtime Directory And Authorization
+
+The repository-managed `aismixer.service` includes:
+
+```text
+RuntimeDirectory=aismixer
+RuntimeDirectoryMode=0755
+```
+
+When the installed systemd service starts, systemd creates `/run/aismixer` before AISMixer starts. systemd removes that runtime directory after the service stops. `/run/aismixer` is temporary runtime state, not persistent configuration.
+
+If AISMixer is run outside that systemd unit, provide an equivalent parent directory for the configured socket path.
+
+Filesystem ownership, group, and mode are the current authorization boundary. There is no application-level control token. A dedicated AISMixer service user/group and explicit control-socket group policy have not yet been introduced.

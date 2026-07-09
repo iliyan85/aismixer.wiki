@@ -1,16 +1,12 @@
 # Architecture
 
-AISMixer is organized around a continuously running data plane and an optional local control plane. The data plane receives AIS transport packets, builds internal events, captures one routing snapshot for each event, matches the event source, extracts NMEA sentences, assembles multipart messages, deduplicates output, constructs TAG output, and forwards to UDP destinations.
+AISMixer currently runs as a single Python service process with a continuously running data plane and an optional local control plane.
 
-The control plane is disabled by default. When enabled, it accepts local Unix-domain NDJSON requests and delegates routing changes to the same process-local `RoutingState` used by the data plane.
+Coordinator processes, dedicated ingress workers, dedicated egress workers, multiprocessing, and IPC routing synchronization are planned architecture work. They are not implemented in the current runtime.
 
-For deployment and security boundaries, see [Operations and Deployment](Operations-and-Deployment) and [Security Model](Security-Model).
-
-## Component Model
+## Data Plane
 
 ```text
-Event-level processing:
-
 plain UDP sockets          UDPSEC listener
       |                         |
       v                         v
@@ -18,95 +14,68 @@ plain UDP sockets          UDPSEC listener
       |                         |
       +----------+--------------+
                  |
-                 v
             IngressEvent
                  |
-                 v
- RoutingState snapshot capture
+       immutable routing snapshot
                  |
-                 v
- source_id match against snapshot
+       source_id match for the event
                  |
-                 v
- matched target IDs, or legacy broadcast
-
-Sentence-level processing for that event:
-
- raw line and matched event routing decision
+    NMEA extraction and TAG parsing
                  |
-                 v
- sentence extraction and TAG parsing
+        multipart NMEA assembly
                  |
-                 v
- multipart NMEA assembly
+   global or target-scoped deduplication
                  |
-                 v
- global or target-scoped deduplication
+           TAG construction
                  |
-                 v
-            TAG output
-                 |
-                 v
-             UDP egress
-
- optional local control plane:
-
- aismixerctl
-      |
-      v
- RoutingControlUnixClient
-      |
-      v
- RoutingControlUnixServer
-      |
-      v
- RoutingControlProtocol
-      |
-      v
- RoutingControlService
-      |
-      v
- RoutingState
+            UDP forwarding
 ```
 
-## Data Plane Components
+Direct AISMixer ingress adapters are plain UDP over IPv4/IPv6 and authenticated UDPSEC. `nmea_sproxy` serial input is station-side behavior, not a direct AISMixer input adapter.
 
-| Component | Role |
-|---|---|
-| UDP ingress adapter | Receives datagrams from configured `udp_inputs` and builds `IngressEvent` objects. |
-| UDPSEC ingress adapter | Receives authenticated encrypted station traffic through the secure server path and builds `IngressEvent` objects. |
-| `IngressEvent` | Internal event carrying `kind`, `source_id`, optional TAG `s` alias, remote IP, assembler key, and raw input line. |
-| Routing snapshot | Immutable `RoutingTable` captured from `RoutingState` once per `IngressEvent`. |
-| Source matching | Matches `IngressEvent.source_id` against the captured snapshot once for the event. |
-| Sentence extraction | Finds AIS NMEA `!AIVDM`/`!AIVDO` sentences in the raw line and separates any immediately preceding TAG block. |
-| TAG parsing | Reads ingress TAG `s`, `c`, and `g` metadata for output decisions. |
-| Multipart assembler | Reassembles NMEA fragments using the ingress assembler identity plus NMEA fragment fields. |
-| Deduplicator | Suppresses near-real-time duplicates globally in legacy mode or per matched target ID in routing mode. |
-| TAG output | Constructs the outbound TAG block after deduplication accepts the sentence for output. |
-| Forwarder | Sends to all configured UDP targets in legacy mode or selected named UDP targets in routing mode. |
+Each adapter creates an internal `IngressEvent` carrying:
 
-## Control Plane Components
+- `kind`, such as `udp` or `sec`;
+- internal `source_id`;
+- optional alias used for emitted TAG `s`;
+- remote IP when available;
+- stable `assembler_key`;
+- raw input line.
 
-| Component | Role |
-|---|---|
-| `RoutingControlUnixServer` | Owns the Unix-domain socket listener and newline-delimited JSON framing. |
-| `RoutingControlProtocol` | Validates versioned JSON envelopes and dispatches `routing.status`, `routing.replace`, and `routing.disable`. |
-| `RoutingControlService` | Compiles and validates candidate routing sections before installing them. |
-| `RoutingState` | Owns the process-local generation number and active immutable routing snapshot. |
-| `forward_loop` | Reads `RoutingState` snapshots for data-plane event processing. |
+Plain UDP source identity is derived from configured input ID, UDP alias map, or remote IP. UDPSEC source identity is derived from the authenticated station ID.
 
-`RoutingControlUnixClient` is the one-request Unix-domain client used by `aismixerctl`. It validates response framing and request ID correlation, but routing semantics remain server-side.
+## Routing Snapshot Timing
+
+`forward_loop` captures one immutable routing snapshot per `IngressEvent`. If a routing table is active, the event's internal `source_id` is matched once against that snapshot and the matched target IDs are reused for all sentences extracted from that event.
+
+Runtime routing updates affect the next event pulled from the queue. They do not change an event already being processed.
+
+## Legacy And Routing Modes
+
+Legacy mode is active when no compiled routing table is installed. It uses one global deduplication scope and broadcasts accepted output to all configured UDP forwarders, including unnamed forwarders.
+
+Routing mode is active when a valid routing table is installed at startup or through runtime control. It uses named target IDs, ordered routes, and per-target deduplication.
+
+## NMEA And TAG Flow
+
+AISMixer reads `!AIVDM` and `!AIVDO` sentences, parses an immediately preceding TAG block when present, assembles multipart groups by ingress assembler identity plus NMEA fragment fields, deduplicates accepted output, and writes outbound TAG `s`, `c`, and `g`.
+
+`TAG g` is metadata. It is not the multipart assembler key. Emitted TAG `s` is output metadata. It is separate from routing `source_id`.
+
+The direct forwarding path calls the shared extractor with `include_vdo=True`, so single-fragment and multipart `!AIVDO` follow the same assembly, deduplication, TAG, routing, and forwarding pipeline as `!AIVDM`. `nmea_sproxy` also extracts both `!AIVDM` and `!AIVDO` before forwarding to AISMixer or trusted plain UDP output.
+
+## Control Plane
+
+The control plane is disabled by default. When enabled, it uses a POSIX Unix-domain socket and newline-delimited JSON requests for:
+
+- `routing.status`;
+- `routing.replace`;
+- `routing.disable`.
+
+The control service compiles and validates a full candidate routing section before atomically replacing the process-local immutable snapshot.
 
 ## Boundaries
 
-Adapters interpret transport namespaces. Plain UDP creates source IDs such as `udp:roof_receiver`, while UDPSEC creates source IDs such as `udpsec:rPiAIS002`.
+Runtime routing updates do not dynamically create or remove ingress adapters or egress adapters. Target validation is against the named forwarders already available in the running process.
 
-The routing core treats source IDs and target IDs as opaque strings. It does not parse IP addresses, vessel data, TAG values, or transport-specific identity rules.
-
-`RoutingTable` is immutable after compilation. Zone resolution and route definitions are compiled into a reusable snapshot.
-
-`RoutingState` owns process-local generations. A replacement creates a new snapshot and increments the generation; existing snapshots are not mutated.
-
-`forward_loop` captures one routing snapshot per `IngressEvent`. A control update affects subsequent events, not an event already being processed.
-
-Multiprocessing coordination and IPC are not implemented. Runtime routing state does not synchronize across multiple AISMixer processes.
+Routing state is process-local. It is not synchronized across processes and it disappears after restart unless the same routing table is present in the startup configuration.

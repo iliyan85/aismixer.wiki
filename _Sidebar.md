@@ -1,29 +1,30 @@
-## Overview
+## Getting Started
 
 - [Home](Home)
+- [Quick Start](Quick-Start)
+- [Installation and Operations](Installation-and-Operations)
+- [Configuration](Configuration)
+
+## Architecture and Data Plane
+
 - [Architecture](Architecture)
-- [Glossary](Glossary)
-
-## Data Plane
-
-- [Data Plane](Data-Plane)
-- [TAG Handling](TAG-Handling)
+- [Inputs and Outputs](Inputs-and-Outputs)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
 - [Deduplication](Deduplication)
-- [Routing Model](Routing-Model)
-- [UDPSEC and nmea_sproxy](UDPSEC-and-nmea_sproxy)
+- [TAG Handling](TAG-Handling)
 
-## Control Plane
+## Routing and Control
 
+- [Routing Engine](Routing-Engine)
 - [Runtime Routing Control](Runtime-Routing-Control)
+- [Network Endpoint Controls](Network-Endpoint-Controls)
 
-## Operations and Security
+## Station-Side Proxy
 
-- [Operations and Deployment](Operations-and-Deployment)
-- [Security Model](Security-Model)
-- [Testing and Compatibility](Testing-and-Compatibility)
-- [Known Limitations](Known-Limitations)
+- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy)
 
-## Reference
+## Project
 
-- [Configuration Reference](Configuration-Reference)
+- [Roadmap](Roadmap)
+- [Main repository](https://github.com/iliyan85/aismixer)
+- [Public website](https://aismixer.net/)

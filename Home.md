@@ -1,41 +1,56 @@
-# AISMixer Wiki
+# AISMixer
 
-AISMixer is a Python service for processing AIS NMEA 0183 `!AIVDM` and `!AIVDO` streams. It receives data through plain UDP ingress and authenticated UDPSEC ingress via `nmea_sproxy`, captures a routing snapshot and matches the ingress `source_id`, extracts AIS sentences, assembles multipart messages, deduplicates output, constructs NMEA TAG `s`/`c`/`g` metadata, and forwards accepted traffic to UDP targets.
+AISMixer is a Python service for receiving, normalizing, deduplicating, tagging, routing, and forwarding AIS NMEA 0183 streams.
 
-The runtime is split into a data plane and an optional control plane. The data plane handles transport ingress, normalization, routing, and UDP egress. The control plane, when explicitly enabled, lets local operators inspect, replace, or disable the process-local routing snapshot through a Unix-domain NDJSON socket.
+**Normalize · Deduplicate · Tag · Route · Forward**
 
-Use the main repository README for quick start and operator orientation. Use this Wiki as the detailed reference for routing, configuration, runtime control, and architecture.
+It accepts direct plain UDP input and authenticated UDPSEC station input, builds an internal `IngressEvent`, captures one routing snapshot for that event, extracts `!AIVDM` and `!AIVDO` sentences, assembles multipart messages, suppresses near-real-time duplicates, writes controlled NMEA TAG metadata, and forwards accepted output to UDP destinations.
 
-## Links
+## Compact Architecture
 
-- [Main repository](https://github.com/iliyan85/aismixer/tree/main)
-- [Main README](https://github.com/iliyan85/aismixer/blob/main/README.md)
-- [Public website](https://aismixer.net/)
+```text
+plain UDP inputs       UDPSEC station inputs
+       |                      |
+       +----------+-----------+
+                  |
+             IngressEvent
+                  |
+        routing snapshot per event
+                  |
+       NMEA extraction and TAG read
+                  |
+        multipart assembly and dedup
+                  |
+          TAG output and UDP egress
+
+optional local Unix control socket
+                  |
+             aismixerctl
+```
+
+The data plane is implemented as a single running Python process. The optional control plane is local, Unix-domain, newline-delimited JSON and is disabled unless explicitly configured.
+
+## Start Here
+
+- [Quick Start](Quick-Start) for repository and installed workflows.
+- [Architecture](Architecture) for the current process model and data/control plane boundaries.
+- [Configuration](Configuration) for the main configuration surface.
+- [Inputs and Outputs](Inputs-and-Outputs) for direct AISMixer adapters.
+- [Routing Engine](Routing-Engine) for legacy broadcast mode, routing mode, identities, zones, and routes.
+- [Runtime Routing Control](Runtime-Routing-Control) for `aismixerctl` and the Unix control socket.
+- [Network Endpoint Controls](Network-Endpoint-Controls) for `allow_from` and `source_ip`.
+- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for station-side proxy deployments.
+- [Installation and Operations](Installation-and-Operations) for system layout and lifecycle scripts.
+- [Roadmap](Roadmap) for implemented baseline versus planned work.
+
+## Implemented And Planned
+
+Implemented capabilities include direct `!AIVDM` and `!AIVDO` processing, direct UDP ingress, direct UDPSEC ingress, `nmea_sproxy` serial input, `nmea_sproxy` UDPSEC and trusted plain UDP output, static logical routing, runtime routing replacement/disable/status, logical zones, target-scoped deduplication, endpoint ACLs, outbound source-address binding, repository-managed systemd units, `RuntimeDirectory=aismixer`, and a globally installed `aismixerctl` wrapper in the installed AISMixer workflow.
+
+Planned or not implemented capabilities include a dedicated AISMixer service user/group, persistent runtime routing state, configuration watching or reload, dynamic adapter lifecycle, multiprocessing coordinator and workers, IPC routing synchronization, P2P routing exchange, Docker support, additional egress adapters, spoof/anomaly detection, and long-term AIS storage or analytics.
+
+## External Links
+
+- [Main repository](https://github.com/iliyan85/aismixer)
 - [Examples](https://github.com/iliyan85/aismixer/tree/main/examples)
-- [`nmea_sproxy` guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)
-
-## Core Wiki Pages
-
-- [Architecture](Architecture)
-- [Glossary](Glossary)
-- [Data Plane](Data-Plane)
-- [TAG Handling](TAG-Handling)
-- [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
-- [Deduplication](Deduplication)
-- [Routing Model](Routing-Model)
-- [UDPSEC and nmea_sproxy](UDPSEC-and-nmea_sproxy)
-- [Runtime Routing Control](Runtime-Routing-Control)
-- [Configuration Reference](Configuration-Reference)
-
-## Operations and Security
-
-- [Operations and Deployment](Operations-and-Deployment)
-- [Security Model](Security-Model)
-- [Testing and Compatibility](Testing-and-Compatibility)
-- [Known Limitations](Known-Limitations)
-
-## Runtime Routing Scope
-
-Runtime routing control is opt-in. It is disabled unless `control.unix.enabled: true` is configured.
-
-Runtime routing state is process-local and non-persistent. A `routing.replace` or `routing.disable` request updates only the running AISMixer process that owns the Unix socket. It does not update `config.yaml`, does not survive restart, and does not synchronize across multiple processes.
+- [Public website](https://aismixer.net/)
