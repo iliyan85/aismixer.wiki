@@ -39,7 +39,9 @@ Successful `routing.replace` and `routing.disable` operations replace the immuta
 
 The CLI does not automatically retry stale updates. Operators should fetch fresh status and intentionally retry with the current generation.
 
-Runtime changes affect the next `IngressEvent`. They do not alter an event already being processed.
+The accepted string event currently being processed keeps its captured snapshot. A successful replacement or disable operation affects the next accepted string event to reach the event boundary, not the current event. Intervening rejected non-string events acquire no snapshot or routing match.
+
+See the [Behavioural Contract](Behavioural-Contract) for the exact snapshot boundary.
 
 ## Process And Persistence Scope
 

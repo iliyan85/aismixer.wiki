@@ -16,17 +16,19 @@ plain UDP sockets          UDPSEC listener
                  |
             IngressEvent
                  |
-       immutable routing snapshot
+     accepted-string event boundary
                  |
-       source_id match for the event
+ immutable routing snapshot when state is present
+                 |
+   one source_id match when a table is active
                  |
     NMEA extraction and TAG parsing
                  |
-        multipart NMEA assembly
+ multipart NMEA assembly and metadata selection
                  |
    global or target-scoped deduplication
                  |
-           TAG construction
+       outbound TAG construction
                  |
             UDP forwarding
 ```
@@ -46,9 +48,13 @@ Plain UDP source identity is derived from configured input ID, UDP alias map, or
 
 ## Routing Snapshot Timing
 
-`forward_loop` captures one immutable routing snapshot per `IngressEvent`. If a routing table is active, the event's internal `source_id` is matched once against that snapshot and the matched target IDs are reused for all sentences extracted from that event.
+An `IngressEvent` enters processing only when `isinstance(raw_line, str)` is true. Non-string events stop at this boundary before routing and extraction.
 
-Runtime routing updates affect the next event pulled from the queue. They do not change an event already being processed.
+When routing state is present, `forward_loop` captures one immutable routing snapshot per accepted string event. If that snapshot contains an active routing table, the event's internal `source_id` is matched once. Every sentence extracted from the event uses the same snapshot and match result.
+
+Absent routing state, or a disabled snapshot with no table, uses legacy broadcast behavior. A concurrent runtime replacement affects the next accepted string event to reach the boundary; it does not change an event already being processed, and intervening rejected non-string events acquire no snapshot.
+
+See the [Behavioural Contract](Behavioural-Contract) for the exact event and routing snapshot semantics.
 
 ## Legacy And Routing Modes
 
@@ -62,7 +68,7 @@ AISMixer reads `!AIVDM` and `!AIVDO` sentences, parses an immediately preceding 
 
 `TAG g` is metadata. It is not the multipart assembler key. Emitted TAG `s` is output metadata. It is separate from routing `source_id`.
 
-The direct forwarding path calls the shared extractor with `include_vdo=True`, so single-fragment and multipart `!AIVDO` follow the same assembly, deduplication, TAG, routing, and forwarding pipeline as `!AIVDM`. `nmea_sproxy` also extracts both `!AIVDM` and `!AIVDO` before forwarding to AISMixer or trusted plain UDP output.
+The direct forwarding path calls the shared extractor with `include_vdo=True`, so single-fragment and multipart `!AIVDO` follow the same event-level routing decision, extraction, assembly, metadata selection, deduplication, outbound TAG construction, and forwarding pipeline as `!AIVDM`. `nmea_sproxy` also extracts both `!AIVDM` and `!AIVDO` before forwarding to AISMixer or trusted plain UDP output.
 
 ## Control Plane
 

@@ -28,7 +28,9 @@ Route matching uses internal `source_id`. It does not use the emitted NMEA TAG `
 
 Unknown target IDs fail validation. Current route targets must reference named UDP forwarders already available in the running process.
 
-Routing is applied after direct extraction of `!AIVDM` and `!AIVDO`; both sentence types use the same `source_id` match, route selection, and target-scoped deduplication behavior.
+An event enters processing only when `isinstance(raw_line, str)` is true. Non-string events are ignored before routing and extraction. When routing state is present, the forwarding consumer captures one immutable snapshot for the accepted string event before extraction. If that snapshot contains an active table, it matches the internal `source_id` once; every accepted `!AIVDM` and `!AIVDO` sentence extracted from the event uses that same snapshot and match result. Routing is not decided separately for each extracted sentence.
+
+A concurrent routing replacement affects the next accepted string event to reach this boundary, not an event already being processed. Absent routing state, or a disabled snapshot with no table, selects legacy broadcast mode. See the [Behavioural Contract](Behavioural-Contract) for the exact event and snapshot boundary.
 
 ## Canonical Identities
 

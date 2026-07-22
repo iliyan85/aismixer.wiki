@@ -12,7 +12,18 @@ python3 aismixer.py
 
 AISMixer loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `config.yaml` from the current working directory.
 
-Both repository and installed workflows process direct `!AIVDM` and `!AIVDO` input through the normal assembly, deduplication, TAG, routing, and forwarding pipeline.
+Both repository and installed workflows process direct `!AIVDM` and `!AIVDO` input in this order:
+
+```text
+accepted-string event
+    -> routing snapshot and source match when configured
+    -> NMEA extraction
+    -> multipart assembly and metadata selection
+    -> deduplication
+    -> forwarding
+```
+
+See the [Behavioural Contract](Behavioural-Contract) for exact processing semantics.
 
 ## Installed Mode
 
