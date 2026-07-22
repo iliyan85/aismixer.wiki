@@ -21,9 +21,17 @@ The examples in the main repository are inactive until copied or adapted by an o
 | `g_preserve_ingress_gid` | Preserve valid ingress TAG `g` group ID when possible. |
 | `g_id_digits` | Digit count for generated numeric TAG `g` IDs. |
 | `g_always_tag_single` | Emit TAG `g` on single-sentence output when true. |
-| `c_preserve_ingress_c` | Preserve valid ingress TAG `c` when true. |
+| `c_preserve_ingress_c` | Controls ingress TAG `c` preservation; single-sentence and multipart semantics differ. |
 | `routing` | Optional static routing table. |
 | `control` | Optional runtime control configuration. |
+
+## TAG c Preservation
+
+Valid ingress TAG `c` values are non-empty and digit-only. When `c_preserve_ingress_c` is enabled, a valid non-zero value may be preserved for a single-sentence AIS message; single-sentence `c:0` retains the server-time compatibility fallback.
+
+For a multipart group, AISMixer selects the numerically minimum valid TAG `c` observed during the live assembler generation, independently of arrival order and completion ordinal. Multipart `c:0` is preserved as `0`. When preservation is disabled or no valid value is available, output uses server time. The single/multipart `c:0` difference is intentional compatibility behavior.
+
+See [TAG Handling](TAG-Handling) and the [Behavioural Contract](Behavioural-Contract) for the exact rules.
 
 ## UDP Inputs
 
