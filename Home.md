@@ -4,7 +4,7 @@ AISMixer is a Python service for receiving, normalizing, deduplicating, tagging,
 
 **Normalize · Deduplicate · Tag · Route · Forward**
 
-It accepts direct plain UDP input and authenticated UDPSEC station input, builds an internal `IngressEvent`, captures one routing snapshot for that event, extracts `!AIVDM` and `!AIVDO` sentences, assembles multipart messages, suppresses near-real-time duplicates, writes controlled NMEA TAG metadata, and forwards accepted output to UDP destinations.
+It accepts direct plain UDP input and authenticated UDPSEC station input and builds an internal `IngressEvent`. For an accepted string event, it captures one routing snapshot when routing state is present, extracts `!AIVDM` and `!AIVDO` sentences, assembles multipart messages, suppresses near-real-time duplicates, writes controlled NMEA TAG metadata, and forwards accepted output to UDP destinations.
 
 ## Compact Architecture
 
@@ -15,7 +15,9 @@ plain UDP inputs       UDPSEC station inputs
                   |
              IngressEvent
                   |
-        routing snapshot per event
+       accepted-string boundary
+                  |
+        immutable routing snapshot
                   |
        NMEA extraction and TAG read
                   |
@@ -29,6 +31,10 @@ optional local Unix control socket
 ```
 
 The data plane is implemented as a single running Python process. The optional control plane is local, Unix-domain, newline-delimited JSON and is disabled unless explicitly configured.
+
+## Tested processing contract
+
+Python is the tested reference implementation. The contract covers ingress boundaries, multipart assembly, TAG ownership, deduplication, and routing snapshots; see the explanatory [Behavioural Contract](Behavioural-Contract) Wiki page and the [Normative contract in the main repository](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).
 
 ## Start Here
 

@@ -8,6 +8,7 @@
 ## Architecture and Data Plane
 
 - [Architecture](Architecture)
+- [Behavioural Contract](Behavioural-Contract)
 - [Inputs and Outputs](Inputs-and-Outputs)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
 - [Deduplication](Deduplication)
