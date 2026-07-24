@@ -1,40 +1,163 @@
 # TAG Handling
 
-AISMixer reads an NMEA TAG block only when it appears immediately before an extracted AIS sentence. TAG metadata is handled separately from internal routing identity.
+AISMixer reads an NMEA TAG block only when its closing backslash immediately
+precedes an extracted AIS sentence. It requires the sentence checksum-field
+shape, but it does not recompute the NMEA checksum or validate the ingress TAG
+checksum.
 
-Current output-related TAG fields are `s`, `c`, and `g`.
+Current output-related fields are TAG `s`, `c`, and `g`. TAG metadata is not
+routing identity, multipart assembler identity, or part of the deduplication
+key. The [Behavioural Contract](Behavioural-Contract) remains normative for
+exact compatibility cases.
 
-## TAG s
+## Ownership Boundary
 
-The emitted TAG `s` value is selected by priority:
+The assembler owns fragment groups. The active `forward_loop` separately owns
+three process-local multipart context dictionaries:
+
+| Context | Identity | Selection role | Independent clock or capacity |
+|---|---|---|---|
+| TAG `s` | Exact `AssemblyKey` | Earlier ingress source-label candidate | None |
+| TAG `c` | Exact `AssemblyKey` | Minimum valid ingress timestamp | None |
+| TAG `g` | Exact `AssemblyKey` | Set of distinct valid ingress group IDs | None |
+
+These dictionaries do not have independent TTL timers. Their lifetime follows
+the assembler generation.
+
+For every assembly outcome, the forwarding loop first removes `s`, `c`, and
+`g` context for every key in `discarded_keys`. Only then may the current
+arrival establish metadata for a fresh generation. This ordering prevents
+stale metadata from surviving:
+
+- matching-key expiry;
+- an opportunistic expiry pass;
+- fragment conflict;
+- group-capacity eviction.
+
+Only the reported keys are cleared; unrelated live groups retain their context.
+Successful completion consumes all three contexts after processing, including
+a completion with no matching route or one suppressed by deduplication.
+
+The normal runtime does not reset its module-global assembler. If another
+caller invokes assembler `cleanup_expired()` or `reset()`, that caller is
+responsible for applying the returned keys to any metadata context it owns.
+
+## TAG `s`: Output Source Label
+
+The emitted TAG `s` value is selected in this order:
 
 1. non-empty global `station_id`;
-2. input alias information from UDP input ID, UDP alias map, or authenticated UDPSEC station/listener metadata;
-3. ingress TAG `s` when no stronger alias applies;
-4. remote IP fallback where available.
+2. configured input identity or alias:
+   - UDP input ID;
+   - UDP alias-map value;
+   - UDPSEC listener alias or authenticated station name;
+3. ingress TAG `s`;
+4. remote-IP fallback.
 
-The emitted value is sanitized to TAG-safe characters and truncated to the implemented limit.
+The chosen value is stripped, characters outside `[A-Za-z0-9_]` become `_`,
+and output is limited to 15 characters.
 
-Routing does not use emitted TAG `s`. Routing uses the internal `source_id` described in [Routing Engine](Routing-Engine). A routing identity such as `udp:station/name with spaces` is not sanitized or truncated as a TAG `s` value.
+Routing does not use this value. Routing matches the opaque internal
+`IngressEvent.source_id` described in [Routing Engine](Routing-Engine). Routing
+IDs are not TAG-sanitized or truncated, and an authenticated UDPSEC station ID
+remains separate from any emitted label.
 
-For multipart input, a non-empty TAG `s` on the arrival that completes the group takes precedence over an earlier cached value. When the completion arrival has no non-empty `s`, an eligible earlier value may be reused. Multipart metadata state follows the assembler lifecycle: it is discarded on conflict or expiry and consumed on completion, including completion with no matching route or output suppressed by deduplication.
+For multipart input:
 
-## TAG c
+- an earlier-fragment `s` is cached only while the group is pending or receives
+  an exact duplicate, and only when the same arrival has a structurally
+  recognized TAG `g`;
+- a non-empty `s` on the arrival that completes the group overrides an earlier
+  cached value;
+- if completion has no non-empty `s`, the eligible cached value becomes the
+  ingress candidate. The global station and configured input-alias priorities
+  still apply before that candidate.
 
-Valid ingress TAG `c` values are non-empty and digit-only. For multipart input, AISMixer retains the numerically minimum valid observation, regardless of arrival order or which ordinal completes the group. An exact duplicate may lower the retained value but cannot raise it.
+TAG-g structural recognition for this cache rule does not prove that TAG-g
+part and total agree with the NMEA fragment fields.
 
-With `c_preserve_ingress_c` enabled, a valid single-sentence value is preserved except that `c:0` retains the server-time fallback. Multipart `c:0` is preserved as `0`. When preservation is disabled or no valid value was observed, output uses server time. This single/multipart difference is intentional compatibility behavior.
+## TAG `c`: Timestamp
 
-## TAG g
+`c_preserve_ingress_c` defaults to `true`.
 
-TAG `g` is ingress and output group metadata. It and its part and total fields are not multipart assembler identity, and those fields are not checked against the NMEA part and total.
+A valid ingress candidate is non-empty and satisfies `str.isdigit()`. For a
+multipart generation, AISMixer converts candidates to integers and retains the
+numeric minimum:
 
-For multipart output, AISMixer emits `part-total-group` metadata. Valid observed group IDs are non-empty and digit-only, and agreement uses exact string equality: `001` and `1` conflict. When `g_preserve_ingress_gid` is true, one distinct observed group ID is preserved; no observation or conflicting observations cause one new group ID to be generated. A conflict remains sticky for that assembler generation but does not invalidate NMEA assembly. With preservation disabled, a new group ID is always generated. One selected or generated ID is used for the full output group.
+- selection is independent of arrival order;
+- the ordinal that completes the group has no special timestamp priority;
+- an exact duplicate may lower the minimum but cannot raise it.
 
-`g_id_digits` controls generated group-ID length. `g_always_tag_single` controls whether single-sentence output receives `1-1-<gid>` group metadata.
+If preservation is disabled, or no valid candidate was observed, output uses
+server wall time.
 
-## Sentence Coverage Note
+There is one intentional compatibility difference:
 
-Direct AISMixer processing and `nmea_sproxy` both accept `!AIVDM` and `!AIVDO`. Outbound TAG `s`, `c`, and `g` handling is the same for either sentence type.
+- single-sentence `c:0` uses the existing server-time fallback;
+- multipart `c:0` is preserved and emitted as `0`.
 
-See also [Multipart NMEA Assembly](Multipart-NMEA-Assembly), [Deduplication](Deduplication), [Configuration](Configuration), and the [Behavioural Contract](Behavioural-Contract) for exact multipart metadata rules.
+Conflict, expiry, or capacity removal discards the group timestamp context.
+Normal completion consumes it even when no output is sent.
+
+## TAG `g`: Output Group Metadata
+
+TAG `g` has the form:
+
+```text
+part-total-group_id
+```
+
+It is ingress/output metadata, not `AssemblyKey`. Its ingress part and total
+fields are not promoted into assembler identity and are not checked against
+the NMEA ordinal or declared total.
+
+The current defaults are:
+
+```yaml
+g_preserve_ingress_gid: true
+g_id_digits: 18
+g_always_tag_single: false
+```
+
+An ingress group-ID candidate must be non-empty and digit-only. Agreement uses
+exact string equality: `001` and `1` are distinct observations.
+
+With preservation enabled:
+
+- exactly one distinct observed group ID is preserved;
+- no observation causes a new ID to be generated;
+- two or more distinct observations cause a new ID to be generated.
+
+Disagreement is sticky for the live assembler generation but does not
+invalidate NMEA assembly. With preservation disabled, a new numeric ID is
+always selected. Generation occurs once for the completed logical group, and
+all emitted fragments use the same ID.
+
+`g_id_digits` controls the fixed generated length.
+`g_always_tag_single: true` adds `1-1-<group_id>` to single-sentence output;
+with the default `false`, single output has no TAG `g`.
+
+## Outbound Rendering
+
+For a multipart group:
+
+| Fragment | Emitted TAG fields |
+|---|---|
+| First fragment | `c`, `s`, `g` |
+| Continuation fragments | `g` only |
+
+For ordinary single-sentence output, the TAG contains `c` and `s`, plus `g`
+only when `g_always_tag_single` is enabled. AISMixer calculates a new checksum
+for each emitted TAG block and appends the original extracted NMEA sentence.
+
+Deduplication uses the clean logical sentence or ordered sentence tuple, not
+the rendered TAG fields. A multipart dedup decision is made once before any
+fragment is emitted.
+
+Direct AISMixer processing and `nmea_sproxy` accept both `!AIVDM` and
+`!AIVDO`. Outbound `s`, `c`, and `g` policy is the same for either family.
+
+See also [State, Lifecycle, and Limits](State-Lifecycle-and-Limits),
+[Multipart NMEA Assembly](Multipart-NMEA-Assembly),
+[Deduplication](Deduplication), and
+[Configuration](Configuration).

@@ -24,5 +24,18 @@
 | control plane | Optional local Unix-domain routing-control path for status, replace, and disable operations. |
 | target-scoped deduplication | Routing-mode deduplication where each target ID has its own duplicate scope. |
 | `aismixerctl` | Installed and repository-available CLI client for the optional Unix-domain routing-control socket. |
+| `AssemblyKey` | Multipart identity tuple: assembler identity, sequential ID, channel, and declared total. The fragment ordinal and TAG `g` are not fields. |
+| assembler identity | Runtime multipart source identity. Current UDP and UDPSEC adapters use the observed peer IP and port; this is separate from routing `source_id`. |
+| authoritative owner | The single component whose state determines whether an item exists and how its lifecycle changes. Auxiliary indexes are not second state models. |
+| lifecycle outcome | A classified state transition or processing result, such as completion, conflict, expiry, capacity eviction, replacement, or reset. |
+| monotonic time | Local duration clock used for deduplication, assembly, replay, session, and nonce lifecycle. It is unaffected by wall-clock adjustments. |
+| wall time | Calendar/protocol time used where an externally meaningful timestamp is required, such as UDPSEC handshake freshness or pong output. |
+| immutable statistics snapshot | Frozen point-in-time counters and sizes whose read performs no cleanup or clock observation. |
+| process-local | Owned by one running process; not automatically shared, persisted, or restored after restart. |
+| UDPSEC replay record | Bounded process-local record of a verified handshake identity used to reject a retained replay. |
+| secure session | UDPSEC state keyed by an exact peer socket address, containing authenticated station identity, cipher owner, activity times, and per-session nonces. |
+| data nonce | Exact 12-byte AES-GCM nonce whose replay identity is scoped to one owning secure session. |
 
 Emitted TAG `s` and internal `source_id` are separate concepts. TAG `s` is output metadata. `source_id` is internal routing identity.
+
+See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) for the comparative state model.

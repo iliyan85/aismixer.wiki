@@ -1,16 +1,29 @@
 # Secure UDP and nmea_sproxy
 
-UDPSEC is AISMixer's authenticated encrypted UDP transport for station-to-mixer traffic. It is not an external standardized protocol.
+UDPSEC is AISMixer's authenticated encrypted UDP transport for
+station-to-mixer traffic. It is an AISMixer project protocol, not an external
+standard.
 
-`nmea_sproxy` is the station-side proxy. One process represents one relation:
+`nmea_sproxy` is the station-side network proxy. One process represents exactly
+one relation:
 
 ```text
-one local input -> one AISMixer output
+one local input (UDP or serial) -> one network output (UDPSEC or UDP)
 ```
 
-Run separate processes or systemd template instances for separate local inputs or separate AISMixer destinations.
+Run separate processes or systemd template instances for separate local inputs
+or destinations. A process does not combine inputs or fan out to several
+outputs.
 
-`nmea_sproxy` extracts both `!AIVDM` and `!AIVDO` from supported local inputs before sending them to UDPSEC or explicitly configured plain UDP output.
+`nmea_sproxy` scans supported local input for literal `!AIVDM` and `!AIVDO`
+sentences and forwards each extracted sentence separately. It forwards the NMEA
+sentence text beginning with `!`; a preceding TAG block and other surrounding
+input text are not preserved. The proxy does not construct output TAG metadata.
+AISMixer owns later multipart assembly, deduplication, TAG output, routing, and
+fan-out.
+
+For exact server-side replay, session, nonce, clock, cleanup, and statistics
+semantics, see [UDPSEC Security and State](Security-Model).
 
 ## Implemented Relation Modes
 
@@ -26,14 +39,19 @@ Current output modes:
 
 Plain UDP output is explicit compatibility behavior. It has no UDPSEC authentication, encryption, replay protection, or liveness protocol.
 
+Anything accepted from the local UDP listener or serial device is forwarded
+under the configured proxy `station_id` when UDPSEC is used. Local receiver
+access and `allow_from` filtering are therefore inside the station-side trust
+boundary; they do not create another cryptographic identity.
+
 ## UDPSEC Behavior
 
 UDPSEC provides:
 
-- ECDSA station authentication;
+- ECDSA P-256 station authentication;
 - AISMixer public-key verification by the station;
-- session derivation from ECDH and signatures;
-- AES-GCM protected data packets;
+- session-key derivation from ECDH and both handshake signatures;
+- AES-GCM authenticated encryption for data packets;
 - encrypted ping/pong liveness;
 - peer timeout and reconnect;
 - optional session refresh;
@@ -45,6 +63,30 @@ UDPSEC provides:
 A source-IP or source-port change requires a new handshake. UDP remains an unreliable transport, so packet loss is still possible.
 
 UDPSEC protects packets in transit. It does not prove the semantic truth or physical origin of AIS data.
+
+The current key exchange uses the configured station and server keys. This page
+does not claim ephemeral ECDH, forward secrecy, HKDF, or indefinite replay
+memory. Replay protection on the server is bounded by the exact TTL and capacity
+rules documented in [UDPSEC Security and State](Security-Model).
+
+## Session And Recovery Defaults
+
+The station-side defaults are:
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| `keepalive_interval` | 30 seconds | Send an authenticated encrypted ping |
+| `peer_timeout` | 90 seconds | End the local session if a matching authenticated pong is not received |
+| `session_refresh_interval` | `0` | Disable planned periodic re-handshake |
+| `reconnect_delay` | 5 seconds | Wait after handshake, socket, peer-timeout, or `NOSESSION` failure |
+
+A planned refresh, when configured, re-handshakes immediately. The server's
+separate secure-session inactivity TTL is 300 seconds. The proxy's peer timeout
+does not make UDP reliable or guarantee delivery of every AIS sentence.
+
+The server associates a session with the observed client source address and
+port. NAT rebinding, a network change, or a new source port therefore requires a
+new handshake; session migration is not implemented.
 
 ## Configuration Resolution
 
@@ -73,6 +115,11 @@ Standard installed station key paths:
 `station_private.pem` stays on the station. AISMixer stores authorized station public keys, normally in `/etc/aismixer/authorized_keys.yaml`. The station stores the trusted AISMixer public key so it can verify the server handshake.
 
 Plain UDP output does not load or require the UDPSEC station private key or AISMixer public key.
+
+Trust material is not exchanged automatically. The station public-key value
+must be added under the matching `station_id` in AISMixer's
+`authorized_keys.yaml`, and the trusted AISMixer public key must be copied to the
+station.
 
 ## Local Input Examples
 
@@ -154,6 +201,32 @@ The update script refreshes runtime and unit files but does not modify `/etc/nme
 
 The uninstall script preserves `/etc/nmea_sproxy` by default. Use `--purge-config` only when operator configs and keys should also be removed.
 
+The current singleton and template units do not set `User=`, `Group=`, or
+`DynamicUser=`. As system services they therefore run with systemd's default
+root identity. A future dedicated account would also need read access to the
+private key and, for serial input, permission to open the configured device.
+
 ## Non-Goals
 
-`nmea_sproxy` does not deduplicate, assemble multipart AIS, route streams, rewrite TAG metadata, or fan out to multiple destinations. AISMixer performs those jobs.
+`nmea_sproxy` does not:
+
+- combine several local inputs in one process;
+- fan out one relation to multiple destinations;
+- assemble multipart AIS;
+- deduplicate logical messages;
+- select AISMixer routes;
+- preserve incoming TAG blocks;
+- construct or rewrite AISMixer output TAG metadata;
+- provide storage, analytics, or reliable delivery.
+
+AISMixer performs assembly, deduplication, TAG output, and routing after
+ingress.
+
+## Further Documentation
+
+- [UDPSEC Security and State](Security-Model)
+- [Network Endpoint Controls](Network-Endpoint-Controls)
+- [AISMixer security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md)
+- [Behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+- [Full `nmea_sproxy` operator guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)
+- [Legacy UDPSEC and `nmea_sproxy` page](UDPSEC-and-nmea_sproxy)

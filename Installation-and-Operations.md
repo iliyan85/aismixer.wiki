@@ -25,6 +25,8 @@ RuntimeDirectoryMode=0755
 
 It does not define `User=`, `Group=`, `DynamicUser=`, or a dedicated service account.
 
+The system service therefore uses the system manager's default account unless an operator supplies a unit override. With the default root-owned runtime directory and a `0660` control socket, access may effectively be root-only until the operator deliberately defines ownership or group policy.
+
 `/run/aismixer` is temporary runtime state. systemd creates it before the installed service starts and removes it after service stop.
 
 ## AISMixer Lifecycle Scripts
@@ -112,3 +114,14 @@ Template instances read:
 `nmea_sproxy/update.sh` refreshes runtime and unit files, leaves `/etc/nmea_sproxy` untouched, and does not restart singleton or template instances automatically.
 
 `nmea_sproxy/uninstall.sh` stops/disables services, removes runtime and unit files, and preserves `/etc/nmea_sproxy` by default. Use `--purge-config` to remove configuration and keys.
+
+The repository-managed proxy units likewise do not set `User=`, `Group=`, or `DynamicUser=`. A future non-root account would also need permission to open any configured serial device and read required key material.
+
+## Operational boundaries
+
+- Neither installer creates durable processing state.
+- Runtime routing and UDPSEC secure state are lost at restart.
+- The control socket is opt-in, POSIX-only, and authorized by filesystem permissions.
+- Install/update do not make the optional deduplication or assembler capacities YAML-configurable.
+
+See [Operational Boundaries](Known-Limitations), [UDPSEC Security and State](Security-Model), and the retained [Operations and Deployment](Operations-and-Deployment) URL.

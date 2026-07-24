@@ -80,3 +80,5 @@ Unnamed forwarders are valid in legacy broadcast mode but cannot be route target
 `forwarders[].source_ip` optionally binds the outbound UDP socket to a literal local IPv4 or IPv6 address. When omitted, the operating system selects the source address. The source port remains automatically selected.
 
 Only UDP egress is currently implemented.
+
+See [Architecture Overview](Architecture), [UDPSEC Security and State](Security-Model), and [Operational Boundaries](Known-Limitations) for identity, state, and adapter limits.

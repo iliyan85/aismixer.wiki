@@ -4,6 +4,7 @@ AISMixer loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `c
 
 The examples in the main repository are inactive until copied or adapted by an operator:
 
+- [Examples guide](https://github.com/iliyan85/aismixer/blob/main/examples/README.md)
 - [config-routing.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/config-routing.yaml)
 - [config-routing-control.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/config-routing-control.yaml)
 - [routing-update.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/routing-update.yaml)
@@ -24,6 +25,14 @@ The examples in the main repository are inactive until copied or adapted by an o
 | `c_preserve_ingress_c` | Controls ingress TAG `c` preservation; single-sentence and multipart semantics differ. |
 | `routing` | Optional static routing table. |
 | `control` | Optional runtime control configuration. |
+
+## Limits that are not YAML settings
+
+The Python reference state objects support constructor arguments named `max_entries`, `max_fragments_per_group`, and `max_pending_groups`. The current service constructs those objects with their `None` defaults and exposes no YAML keys for them.
+
+UDPSEC replay, session, and per-session nonce capacities are hard production defaults in `SecureState`; they are also not operator YAML tuning keys.
+
+See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) before embedding these objects programmatically.
 
 ## TAG c Preservation
 
@@ -149,3 +158,5 @@ Authorized station public keys are normally stored in:
 ```
 
 Station private keys belong on `nmea_sproxy` stations, not on AISMixer.
+
+See also the retained [Configuration Reference](Configuration-Reference) URL and [Operational Boundaries](Known-Limitations).

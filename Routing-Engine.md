@@ -109,3 +109,5 @@ See the main repository examples:
 
 - [config-routing.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/config-routing.yaml)
 - [config-routing-control.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/config-routing-control.yaml)
+
+The older [Routing Model](Routing-Model) page is retained as a stable inbound URL.

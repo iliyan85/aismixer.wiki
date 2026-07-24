@@ -88,3 +88,7 @@ When the installed systemd service starts, systemd creates `/run/aismixer` befor
 If AISMixer is run outside that systemd unit, provide an equivalent parent directory for the configured socket path.
 
 Filesystem ownership, group, and mode are the current authorization boundary. There is no application-level control token. A dedicated AISMixer service user/group and explicit control-socket group policy have not yet been introduced.
+
+The control protocol does not rewrite configuration files, persist a rollback history, export state statistics, or synchronize another AISMixer process.
+
+See [Architecture Overview](Architecture), [State, Lifecycle, and Limits](State-Lifecycle-and-Limits), and [Operational Boundaries](Known-Limitations).

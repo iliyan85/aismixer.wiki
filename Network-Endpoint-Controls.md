@@ -96,3 +96,5 @@ output:
 The same source-binding semantics apply: omitted lets the OS choose, the value must be a literal IP address, the source port is automatic, and hostname resolution is constrained to the selected family.
 
 In UDPSEC mode, AISMixer pins the session to the observed remote address and port. A changed source IP or source port requires a new handshake.
+
+Allow-lists and source binding are network policy, not cryptographic identity. See [UDPSEC Security and State](Security-Model) and [Operational Boundaries](Known-Limitations).

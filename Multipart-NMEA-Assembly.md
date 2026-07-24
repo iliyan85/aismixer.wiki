@@ -1,56 +1,203 @@
 # Multipart NMEA Assembly
 
-AISMixer assembles multipart AIS NMEA sentences before deduplication and forwarding. Assembly operates on NMEA sentence text, not decoded AIS payload objects, and is neutral between `!AIVDM` and `!AIVDO`.
+AISMixer assembles multipart AIS NMEA sentences before deduplication and
+forwarding. Assembly operates on exact extracted NMEA sentence strings, not
+decoded AIS payload objects, and applies equally to `!AIVDM` and `!AIVDO`.
 
-## Grouping
+The assembler is the authoritative owner of fragment groups. The forwarding
+loop separately owns multipart TAG context. The
+[Behavioural Contract](Behavioural-Contract) remains normative for exact
+observable edge cases.
 
-Multipart assembly is separated by ingress assembler identity. For plain UDP this identity is based on the observed remote source IP and port. For UDPSEC it follows the secure ingress peer identity supplied by the secure adapter.
+## Exact Assembly Identity
 
-The conceptual `AssemblyKey` is:
+The public identity is:
 
-```text
-assembler identity + NMEA sequential ID + channel + declared total
+```python
+AssemblyKey = tuple[str, str, str, int]  # source_identity, sequential_id, channel, declared_total
 ```
 
-The sequential ID and channel are exact NMEA field strings, including a blank sequential ID. The current fragment ordinal selects an occupied slot within the group; it is not part of `AssemblyKey`.
+- `source_identity` is the assembler method's name for the ingress correlation
+  identity. The runtime supplies `IngressEvent.assembler_key`; current UDP and
+  UDPSEC adapters build it from the observed peer IP and port.
+- `sequential_id` is the exact NMEA field string, including an empty string.
+- `channel` is the exact NMEA field string.
+- `declared_total` is the total-fragment field parsed as an integer.
 
-TAG `g` is metadata for ingress/output grouping; it is not part of `AssemblyKey` or assembler identity.
+The current fragment ordinal selects a slot within the group; it is not another
+key field. TAG `g`, including its group ID, part, and total, is metadata and is
+not assembler identity.
 
-## Completion
+The assembler key is also distinct from routing `source_id`. Plain UDP routing
+may use an input ID, alias, or remote IP; UDPSEC routing uses the authenticated
+station ID. Multipart correlation currently remains peer-endpoint based.
 
-Any valid ordinal may open a group, and fragments may arrive fully out of order. Completion requires one unique fragment at every ordinal from `1` through the declared total. AISMixer then releases the NMEA fragment sentences in ordinal order into downstream output processing.
+## Defaults and Runtime Limits
 
-An exact sentence duplicate at an occupied ordinal is idempotent, although metadata on that arrival may still refine forwarding metadata selection. Different sentence content at an occupied ordinal is a conflict that invalidates the live generation; the conflicting arrival does not automatically seed a replacement generation.
+| Setting | Python default | Current service wiring |
+|---|---:|---|
+| `timeout` | 1.0 second | 1.0 second |
+| `max_fragments_per_group` | `None` | `None` |
+| `max_pending_groups` | `None` | `None` |
+| clock | `time.monotonic` | default monotonic clock |
 
-AISMixer does not decode and merge the AIS payload into one replacement NMEA sentence. The original ordered NMEA fragment sentences are forwarded through TAG output and UDP egress.
+Both limits may be `None` or a positive integer when constructing
+`AIVDMAssembler`. They are not AISMixer YAML options. Current service wiring
+therefore leaves fragment declarations and pending-group count unbounded.
 
-Malformed fragment fields are rejected. Incomplete groups are not forwarded as complete messages. A generation is live while its age is less than the assembly timeout and expires when its age is greater than or equal to that timeout. Only new unique progress refreshes the timeout; duplicates do not.
+`max_fragments_per_group` is an admission limit on the declared total, not a
+second fragment cache. `max_pending_groups` is one instance-wide cap shared by
+all sources and assembly keys.
 
-## Blank Sequential IDs
+## State-Free and Rejected Input
 
-Blank sequential IDs remain supported, including fully out-of-order arrival. Within one live TTL window, fragments from different physical transmissions that share the remaining assembly identity may form a synthetic logical group. TTL bounds this ambiguity but does not prove that the fragments have a common physical origin.
+Several outcomes occur before multipart state is touched:
 
-## Structured Outcomes
+- `INVALID`: the sentence does not provide parseable and structurally valid
+  total/current fields, or the current ordinal is outside `1..total`.
+- `SINGLE`: declared total and current ordinal are both `1`. The exact sentence
+  is returned with `group_key=None`.
+- `LIMIT_EXCEEDED`: a structurally valid multipart declaration exceeds an
+  enabled `max_fragments_per_group`.
 
-The public assembly result distinguishes `INVALID`, `SINGLE`, `PENDING`, `DUPLICATE`, `CONFLICT`, and `COMPLETE`. It also reports `discarded_keys` as a deterministically sorted tuple for generations discarded by the call. See the [Behavioural Contract](Behavioural-Contract) for exact lifecycle semantics.
+These paths do not create a group. The single-sentence fast path and
+limit-exceeded path do not call the assembler clock or clean unrelated expired
+groups. Invalid input is likewise isolated from live multipart state.
 
-## Routing Timing
+## Fragment Lifecycle
 
-When routing state is present, `forward_loop` captures one immutable routing snapshot per accepted string `IngressEvent`. If that snapshot contains a routing table, the source is matched once. Non-string events are ignored before this boundary and acquire no snapshot.
+Any valid ordinal may open a group, and fragments may arrive fully out of
+order.
 
-When a multipart group completes across multiple accepted string `IngressEvent` objects, the event that supplies the completing fragment determines output routing. If routing state is present, its captured snapshot and match apply; absent routing state or a snapshot with no table uses legacy broadcast behavior.
+### Unique progress
 
-## Sentence Coverage Note
+A new ordinal is retained and updates the group's progress time. Until every
+ordinal is present, the outcome is `PENDING`.
 
-Direct AISMixer processing extracts both `!AIVDM` and `!AIVDO`; the forwarding path calls the shared extractor with `include_vdo=True`. Single-fragment and multipart `!AIVDO` share the normal event-level routing decision when configured, then proceed through extraction, assembly and metadata selection, deduplication, TAG construction, and forwarding. `nmea_sproxy` also accepts both sentence types.
+### Exact duplicate
 
-## Downstream Order
+The same full sentence at an occupied ordinal produces `DUPLICATE`. It is
+idempotent for assembly and does not refresh progress time. TAG metadata on
+that arrival may still refine forwarding-owned `s`, `c`, or `g` context.
+
+### Conflict
+
+Different full sentence content at an occupied ordinal produces `CONFLICT`.
+The whole live generation is removed. The conflicting arrival is not retained
+as the first fragment of a replacement generation.
+
+### Completion
+
+`COMPLETE` requires exactly one unique fragment for every ordinal from `1`
+through the declared total. The assembler removes the group and returns the
+original extracted NMEA sentences in ordinal order.
+
+AISMixer does not decode and merge the payloads into one replacement NMEA
+sentence. Downstream processing retains the ordered fragment sentences:
 
 ```text
 multipart completion
-  -> global or target-scoped deduplication
-  -> TAG output
-  -> UDP egress
+  -> one global or per-target deduplication decision
+  -> outbound TAG rendering
+  -> sequential UDP egress
 ```
 
-See also [Architecture](Architecture), [TAG Handling](TAG-Handling), [Deduplication](Deduplication), and [Behavioural Contract](Behavioural-Contract).
+## TTL and Cleanup
+
+Progress time uses the local monotonic clock:
+
+```text
+live     while age < timeout
+expired  when age >= timeout
+```
+
+Only accepted unique progress refreshes this time. An exact duplicate does not.
+If the matching key has reached the boundary, that generation expires before
+the current fragment is applied, so the arrival may open a fresh generation.
+
+Cleanup is operation-driven rather than a background task. Multipart
+operations can opportunistically remove expired groups; single, invalid, and
+limit-exceeded traffic does not. A successful completion does not promise to
+sweep every unrelated expired group.
+
+## Capacity Admission
+
+When `max_pending_groups` is enabled, it applies only when an arrival must
+create a new group.
+
+1. All groups expired at the current observation are removed first.
+2. If capacity remains full, exactly one live group is evicted.
+3. The victim is the minimum `(last_progress_at, AssemblyKey)`: least recent
+   unique progress first, with key order as a deterministic timestamp
+   tie-break.
+
+Duplicates, unique progress in an existing group, conflict, and completion do
+not require capacity admission and do not evict an unrelated live group.
+Current service wiring does not enable this cap.
+
+## Lifecycle Keys and TAG Context
+
+`feed_outcome()` returns `discarded_keys`, a deterministically sorted tuple of
+every group removed by that call. It can include:
+
+- an expired matching generation;
+- groups removed by an opportunistic expiry pass;
+- a conflicting generation;
+- a capacity victim.
+
+The forwarding loop owns three separate dictionaries for multipart TAG `s`,
+`c`, and `g`. It removes all context for every discarded key before observing
+metadata on the current arrival. This order prevents metadata from an expired,
+conflicting, or evicted generation from leaking into a fresh generation with
+the same key.
+
+Successful completion consumes its TAG context after processing, including
+when no route matches or deduplication suppresses all output. If another caller
+uses `cleanup_expired()` or `reset()`, that caller must similarly consume the
+returned keys in any metadata state it owns.
+
+## Reset and Statistics
+
+`cleanup_expired(now=None)` returns removed keys in deterministic sorted order.
+An explicit `now` avoids reading the injected clock.
+
+`reset()` returns all pending keys in sorted order and clears the groups. Every
+call, including an empty reset, increments `resets`. Removed groups increment
+`reset_discarded`, not `expired` or `capacity_evicted`. Reset preserves timeout,
+clock, limits, cumulative statistics, and historical peaks.
+
+`stats()` returns an immutable `AssemblerStats` snapshot containing:
+
+- outcome counts: `invalid`, `single`, `limit_exceeded`, `pending`,
+  `duplicates`, `conflicts`, and `completed`;
+- removal counts: `expired`, `capacity_evicted`, and `reset_discarded`;
+- reset calls;
+- current and peak group counts;
+- current and peak fragment counts.
+
+Exactly one outcome count advances per `feed_outcome()` call. Reading
+statistics neither observes the clock nor performs cleanup, and an earlier
+snapshot remains unchanged.
+
+## Blank Sequential IDs
+
+Blank sequential IDs remain supported, including fully out-of-order arrival.
+Within one live TTL window, fragments from different physical transmissions
+that share the same assembler key, blank sequence, channel, and declared total
+may form a synthetic logical group. TTL bounds this ambiguity but does not
+prove a common physical origin.
+
+## Routing Timing
+
+`forward_loop` captures one immutable routing snapshot per accepted string
+`IngressEvent` and matches `source_id` once when a table is active. A non-string
+event is ignored before that boundary.
+
+For a group completed across several events, the event carrying the completing
+fragment supplies the output routing snapshot and match. A replacement during
+an earlier pending generation can therefore affect the later completion event.
+A snapshot with table `None` uses legacy broadcast behavior.
+
+See also [Architecture](Architecture),
+[State, Lifecycle, and Limits](State-Lifecycle-and-Limits),
+[TAG Handling](TAG-Handling), and [Deduplication](Deduplication).

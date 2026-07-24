@@ -1,149 +1,164 @@
 # Behavioural Contract
 
-This page is an explanatory guide to the tested Python reference behaviour. The canonical document in the main repository is normative:
+This page is an explanatory map of the tested Python reference behavior. The canonical document in the main repository is normative:
 
-**[Read the normative behavioural contract in the main repository](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)**
+**[Read `BEHAVIORAL_CONTRACT.md`](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)**
 
-Future implementation changes must update the tests and the canonical contract together. A future native processor must be checked against the Python reference through differential tests; this page neither claims that such a processor exists nor defines its interface.
+If this Wiki and the canonical contract differ, use the current production code and canonical contract, then correct the Wiki. Future implementation changes must update tests and the contract together.
 
 ## Scope
 
-The contract covers:
+The contract covers observable behavior for:
 
 - ingress event acceptance;
-- NMEA sentence extraction;
-- multipart assembly;
-- NMEA TAG metadata ownership;
-- deduplication;
-- routing snapshot boundaries; and
-- forwarding and lifecycle cleanup.
+- supported AIS NMEA extraction;
+- multipart assembly and lifecycle outcomes;
+- forwarding-owned TAG metadata;
+- single and multipart deduplication;
+- secure replay, session, and nonce state;
+- routing snapshot timing; and
+- forwarding and cleanup boundaries.
 
-It does not define AIS semantic decoding, vessel tracking, durable storage, analytics, spoof detection, geographic filtering, or a native ABI.
+It is not an AIS semantic decoder, storage or analytics specification, spoof-detection specification, native interface, or ABI.
 
 ## Processing pipeline
 
 ```text
 IngressEvent
-    → event boundary
-    → routing snapshot
-    → NMEA extraction
-    → multipart assembly
-    → metadata selection
-    → deduplication
-    → UDP forwarding
+    |
+accepted-string boundary
+    |
+one routing snapshot and optional source match
+    |
+NMEA and ingress TAG extraction
+    |
+multipart assembly
+    |
+forwarding metadata selection
+    |
+global or target-scoped deduplication
+    |
+outbound TAG construction and UDP forwarding
 ```
 
-When routing state is present, one accepted string event uses one immutable routing snapshot. Every accepted sentence extracted from that event uses the same snapshot and routing match.
+## Shared lifecycle invariant
 
-## Ingress event boundary
+Unless an explicitly documented wall-clock protocol rule applies, process-local TTL state is:
 
-`raw_line` enters processing only when `isinstance(raw_line, str)` is true, so subclasses of `str` are accepted. Non-string payloads are ignored before routing and extraction; in particular, the forwarding core does not decode `bytes`.
+> Live while `age < ttl` and expired when `age >= ttl`.
 
-A malformed or rejected event does not stop the consumer. Later events continue to be processed. An accepted string containing no accepted AIS sentence still follows the event-level routing decision when configured and then produces no output.
+Exact duplicates do not refresh dedup entries, multipart groups, handshake replay records, or data-nonce records. Unique multipart progress and valid secure-session activity are the relevant refresh cases.
 
-## NMEA sentence extraction
+See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) for the comparative owner model.
 
-The forwarding core processes supported AIS VDM and VDO sentence matches in input order. It requires the checksum-field syntax of `*` followed by two hexadecimal characters but does not recompute the NMEA checksum. A TAG block is associated with a sentence only when its closing backslash immediately precedes that sentence.
+## Event and extraction boundaries
 
-## Multipart assembly
+`IngressEvent.raw_line` must satisfy `isinstance(raw_line, str)`. Non-string values are ignored before routing and extraction, and later queued events continue normally.
 
-The conceptual `AssemblyKey` is:
+The extractor accepts supported VDM and VDO talker/family combinations in input order. It requires checksum-field syntax of `*` followed by two hexadecimal characters but does not verify checksum arithmetic. A TAG block is associated only when its closing backslash immediately precedes the sentence.
 
-```text
-assembler identity + sequential ID + channel + declared total
+## Multipart identity and outcomes
+
+The public identity is:
+
+```python
+AssemblyKey = tuple[str, str, str, int]
+# (assembler identity, sequential ID, channel, declared total)
 ```
 
-TAG `g` is metadata and is not part of assembly identity.
+The runtime assembler identity is the ingress peer IP and port. It is distinct from routing `source_id`. TAG `g` and the current fragment ordinal are not `AssemblyKey` fields.
 
-Any valid ordinal may open a live group, and fragments may arrive fully out of order. An exact duplicate at an occupied ordinal is idempotent, although metadata observed on that duplicate may still refine metadata selection. Different content at an occupied ordinal is a conflict that invalidates the live generation; the conflicting arrival does not become the start of a replacement generation.
+`feed_outcome()` distinguishes:
 
-Completion requires one unique fragment at every ordinal from `1` through the declared total. Output sentences are then ordered by their NMEA ordinals.
+| Status | Meaning |
+|---|---|
+| `INVALID` | Input cannot enter a valid assembly lifecycle. |
+| `SINGLE` | One valid sentence is immediately ready without multipart state or clock use. |
+| `LIMIT_EXCEEDED` | A valid multipart declaration exceeds the configured fragment limit. |
+| `PENDING` | Unique progress was accepted but the group remains incomplete. |
+| `DUPLICATE` | The exact sentence already occupies that ordinal. |
+| `CONFLICT` | Different content occupied the ordinal, invalidating the generation. |
+| `COMPLETE` | Every ordinal is present and output is materialized in order. |
 
-Assembly TTL expires exactly when age is greater than or equal to the timeout. Matching-key expiry is applied before the arriving fragment, which may then open a fresh generation. Only new unique progress refreshes the timeout; duplicate arrivals do not.
+Fragments may arrive fully out of order. Exact duplicates are idempotent and do not refresh group lifetime. Unique progress does refresh it. A conflict removes the live generation and does not seed a replacement from the conflicting arrival.
 
-## Structured lifecycle outcomes
+`discarded_keys` reports expiry, conflict, and capacity removals in deterministic order. Completion consumes its own context separately; `cleanup_expired()` and `reset()` also return keys for external owners to consume. Together, these surfaces let forwarding metadata follow assembler lifecycle boundaries without reading assembler internals.
 
-The public `AssemblyStatus` outcome model distinguishes these enum members, whose values are lowercase:
+Blank sequential IDs remain supported. Fragments from separate physical transmissions can therefore form a synthetic group when all other identity fields collide within one live window; completion is not proof of common physical origin.
 
-- `INVALID`: the input cannot enter a valid assembly lifecycle;
-- `SINGLE`: a valid single-sentence message is ready for downstream processing;
-- `PENDING`: a unique multipart fragment was accepted, but the group is incomplete;
-- `DUPLICATE`: an exact sentence already occupies that ordinal;
-- `CONFLICT`: different content occupied that ordinal, invalidating the generation; and
-- `COMPLETE`: every required ordinal is present and ordered output is available.
+The Python assembler supports optional `max_fragments_per_group` and `max_pending_groups`. Current service wiring leaves both as `None`; they are not YAML configuration keys.
 
-The accompanying `discarded_keys` is a deterministically sorted tuple of all keys discarded by the call, including keys removed by an opportunistic expiry sweep. It lets forwarding metadata contexts follow assembler conflict and expiry boundaries without coupling them to assembler internals.
+## Forwarding-owned TAG metadata
 
-## Blank sequential-ID compatibility
+The assembler owns fragment state. The forwarding loop separately owns multipart TAG `s`, `c`, and `g` context under the same `AssemblyKey`.
 
-Blank sequential IDs remain supported, including fully out-of-order assembly. This preserves compatibility but leaves an intentional ambiguity: different physical transmissions that share the remaining identity within one TTL window may form a synthetic logical group.
+Every assembler-reported discarded key clears all three contexts before metadata on the current arrival is considered. Completion consumes them even when no route matches or deduplication suppresses all output.
 
-TTL bounds the correlation window; it does not prove that fragments share a physical origin. The ambiguity is not considered solved.
+- TAG `s`: the non-empty completion-arrival value can override earlier cached ingress metadata; final output selection still follows configured station/input policy.
+- TAG `c`: multipart selection uses the minimum valid decimal observation. A duplicate may lower but not raise it. Multipart `c:0` is preserved; single-sentence `c:0` retains the server-time compatibility fallback.
+- TAG `g`: candidates are non-empty decimal strings compared exactly. One observed value can be preserved; none or disagreement produces one generated ID for the completed group. TAG `g` does not define assembler identity.
 
-## NMEA TAG metadata
-
-### TAG `s`
-
-TAG `s` is output metadata and remains separate from the internal routing `source_id`. A non-empty `s` on the arrival that completes the multipart group takes precedence over an earlier cached value. When that completion arrival carries no `s`, an earlier eligible `s` may be reused.
-
-The metadata context follows assembler conflict and expiry boundaries and is consumed on completion, including when no route matches or deduplication suppresses the output.
-
-### TAG `c`
-
-Valid ingress `c` values are non-empty and digit-only. Multipart selection retains the numerically minimum valid observation, independent of arrival order or which ordinal completes the group. A duplicate may lower that retained timestamp but cannot raise it.
-
-When preservation is disabled or no valid value is available, output uses server time. Multipart `c:0` is preserved as `0`, while single-sentence `c:0` retains the compatibility behaviour of falling back to server time; this asymmetry is intentional.
-
-### TAG `g`
-
-Valid group-ID observations are non-empty and digit-only. They are compared as exact strings, so `001` and `1` are different. With preservation enabled, one distinct observed GID is preserved. No GID or conflicting GIDs cause one new group ID to be generated; disabling preservation also causes generation.
-
-Metadata disagreement does not invalidate assembly and remains sticky within the live generation. One selected or generated output GID is reused across every emitted fragment of the completed group. TAG `g`, including its part and total fields, is not assembler identity, and its part and total are not checked against the NMEA fields.
+See [Multipart NMEA Assembly](Multipart-NMEA-Assembly) and [TAG Handling](TAG-Handling).
 
 ## Group-atomic deduplication
 
-A complete multipart message is deduplicated once as the ordinal-ordered tuple of its exact extracted sentence strings; ingress TAG metadata is not part of that key. An exact repeated tuple is suppressed atomically, while a group that differs in any one fragment is distinct and may be emitted in full.
+A single message uses its exact extracted sentence as the logical key. A multipart message uses the ordinal-ordered tuple of exact extracted sentences. Ingress TAG metadata is not part of either key.
 
-Legacy mode uses one global deduplication scope. Routing mode gives each target its own scope, without an additional source-identity scope. A deduplication entry is live while its age is less than the TTL and expires when age is greater than or equal to the TTL; a rejected duplicate does not refresh its insertion time.
+The multipart tuple is decided once before any fragment is emitted:
+
+- legacy mode uses one global scope;
+- routing mode uses one independent scope per `target_id`; and
+- ingress source identity does not add another scope for a target.
+
+The Python `Deduplicator` supports optional `max_entries`. Current service wiring uses `None`, so the running service does not impose that capacity through this object and YAML does not expose it.
+
+See [Deduplication](Deduplication).
+
+## Secure local state
+
+`SecureState` is the process-local owner for:
+
+- verified handshake replay records;
+- active secure sessions; and
+- accepted data nonces scoped to each session.
+
+Network policy is checked before secure-state clocks, cryptography, cleanup, or mutation. Allowed packets use one monotonic observation for local lifecycle decisions. Wall time remains separate for handshake freshness, pong timestamps, and diagnostics.
+
+Replay and nonce duplicates do not refresh retention. Sessions are touched only by valid matching keepalive activity or fully validated secure ping/NMEA traffic. Secure state is hard-bounded, traffic-cleaned, non-durable, and lost at restart.
+
+See [UDPSEC Security and State](Security-Model) for verified limits, replacement rules, and trust boundaries.
 
 ## Routing snapshot boundary
 
-When routing state is present, the consumer captures one immutable routing snapshot for each accepted string event. All sentences extracted from that event use the same snapshot and match result, even if a concurrent routing replacement occurs; that replacement affects the next accepted string event.
+When routing state is present, the consumer captures one immutable snapshot for each accepted string event. If it contains a table, the event's `source_id` is matched once. All supported sentences from that event use the same result.
 
-A rejected non-string event acquires no snapshot. Absent routing state and disabled routing, including a snapshot with no table, use legacy broadcast behaviour and global deduplication.
+A concurrent replacement affects the next accepted string event. A non-string event acquires no snapshot. A missing table uses legacy broadcast and global deduplication.
 
-## Completion and cleanup
+## Statistics and reset surfaces
 
-Completed multipart metadata state is consumed even when no route matches or deduplication suppresses output. This keeps forwarding metadata contexts aligned with the assembler generation lifecycle.
+Deduplication, assembly, and secure state expose frozen point-in-time statistics objects. Reading them:
 
-Send-failure recovery was not redesigned. Fragments are sent sequentially, and transactional rollback, replay, or recovery after a partially sent multipart group is not guaranteed.
+- does not read a clock;
+- does not perform cleanup;
+- does not expose mutable state; and
+- cannot change an earlier snapshot.
 
-## Explicit limitations
+Counters keep lifecycle reasons separate. These objects support regression and future differential-conformance testing; they are not a complete runtime metrics-export system.
 
-- Blank sequential IDs retain cross-transmission ambiguity within the live TTL window.
-- TAG `g` part and total fields are not assembler identity and are not checked against NMEA part and total.
-- Direct legacy `cleanup_expired()` and `reset()` calls do not synchronize external forwarding metadata contexts.
-- Upstream secure-ingress schema validation remains separate from the defensive forwarding boundary.
-- Single-sentence and multipart `c:0` semantics are not unified.
-- Multipart sending has no transactional recovery after partial delivery.
-- Storage, analytics, AIS semantic decoding, geographic filtering, and spoof detection are outside this contract.
+Deduplication and assembly provide explicit reset behavior. Secure state has no public reset operation.
+
+## Delivery boundary
+
+Multipart fragments and target destinations are sent sequentially. Dedup admission and metadata cleanup are not rolled back after a send failure. The contract does not promise transactional delivery, replay, or recovery after partial output.
 
 ## Native conformance
 
-A future native implementation should be differentially checked against the Python reference for:
+Python remains the implemented and normative reference. A future implementation can be compared through ordered sentences, TAG metadata, routing targets, dedup decisions, lifecycle outcomes and discarded keys, explicit no-output cases, and contract-relevant statistics.
 
-- lifecycle statuses;
-- discarded keys;
-- ordered output sentences;
-- TAG selection;
-- deduplication decisions;
-- routing targets; and
-- explicit no-output cases.
+No native processor, C or C++ API, ABI, binding technology, or performance claim is defined. See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
-This conformance requirement does not define a C or C++ interface or ABI.
+## Architecture history
 
-## Canonical source
+Campaign A consolidated observable Python behavior and differential-test seams. Campaign B made state ownership, clocks, TTLs, limits, lifecycle outcomes, and immutable statistics explicit. Neither history changes the rule that current production code and the canonical contract are the source of truth.
 
-[Read the normative behavioural contract in the main repository](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).
-
-This Wiki summary was consolidated after Campaign A.
+See [Architecture Evolution](Architecture-Evolution).

@@ -1,6 +1,6 @@
 # Quick Start
 
-This page shows the two current AISMixer workflows: running from a repository checkout and running the installed systemd service. Docker installation is not documented here because Docker support is planned, not implemented.
+This page shows the two current AISMixer workflows: running from a repository checkout and running the installed systemd service. Docker installation is not current project functionality and is not documented here.
 
 ## Repository Mode
 

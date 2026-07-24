@@ -1,31 +1,35 @@
+- [Home](Home)
+
 ## Getting Started
 
-- [Home](Home)
 - [Quick Start](Quick-Start)
 - [Installation and Operations](Installation-and-Operations)
-- [Configuration](Configuration)
-
-## Architecture and Data Plane
-
-- [Architecture](Architecture)
-- [Behavioural Contract](Behavioural-Contract)
+- [Configuration and Examples](Configuration)
 - [Inputs and Outputs](Inputs-and-Outputs)
+
+## Architecture and Processing
+
+- [Architecture Overview](Architecture)
+- [Processing and Routing Model](Data-Plane)
+- [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
-- [Deduplication](Deduplication)
 - [TAG Handling](TAG-Handling)
-
-## Routing and Control
-
+- [Deduplication](Deduplication)
 - [Routing Engine](Routing-Engine)
+- [Behavioural Contract](Behavioural-Contract)
+- [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation)
+
+## Security and Operations
+
+- [UDPSEC Security and State](Security-Model)
+- [`nmea_sproxy` Operations](Secure-UDP-and-nmea-sproxy)
 - [Runtime Routing Control](Runtime-Routing-Control)
 - [Network Endpoint Controls](Network-Endpoint-Controls)
+- [Operational Boundaries](Known-Limitations)
+- [Testing and Compatibility](Testing-and-Compatibility)
 
-## Station-Side Proxy
+## Project and Reference
 
-- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy)
-
-## Project
-
+- [Architecture Evolution](Architecture-Evolution)
 - [Roadmap](Roadmap)
-- [Main repository](https://github.com/iliyan85/aismixer)
-- [Public website](https://aismixer.net/)
+- [Glossary](Glossary)

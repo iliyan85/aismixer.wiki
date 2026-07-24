@@ -2,61 +2,80 @@
 
 AISMixer is a Python service for receiving, normalizing, deduplicating, tagging, routing, and forwarding AIS NMEA 0183 streams.
 
-**Normalize · Deduplicate · Tag · Route · Forward**
-
-It accepts direct plain UDP input and authenticated UDPSEC station input and builds an internal `IngressEvent`. For an accepted string event, it captures one routing snapshot when routing state is present, extracts `!AIVDM` and `!AIVDO` sentences, assembles multipart messages, suppresses near-real-time duplicates, writes controlled NMEA TAG metadata, and forwards accepted output to UDP destinations.
-
-## Compact Architecture
+## Architecture at a glance
 
 ```text
-plain UDP inputs       UDPSEC station inputs
-       |                      |
-       +----------+-----------+
-                  |
-             IngressEvent
-                  |
-       accepted-string boundary
-                  |
-        immutable routing snapshot
-                  |
-       NMEA extraction and TAG read
-                  |
-        multipart assembly and dedup
-                  |
-          TAG output and UDP egress
-
-optional local Unix control socket
-                  |
-             aismixerctl
+AIS receiver or application
+        |
+UDP / UDPSEC / nmea_sproxy
+        |
+IngressEvent
+        |
+NMEA extraction and multipart assembly
+        |
+TAG metadata and deduplication
+        |
+logical routing
+        |
+named UDP egress targets
 ```
 
-The data plane is implemented as a single running Python process. The optional control plane is local, Unix-domain, newline-delimited JSON and is disabled unless explicitly configured.
+The current data plane runs in one Python process. An optional POSIX Unix-domain control socket lets `aismixerctl` inspect, replace, or disable the active routing snapshot without changing the startup configuration file.
 
-## Tested processing contract
+## Current capabilities
 
-Python is the tested reference implementation. The contract covers ingress boundaries, multipart assembly, TAG ownership, deduplication, and routing snapshots; see the explanatory [Behavioural Contract](Behavioural-Contract) Wiki page and the [Normative contract in the main repository](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).
+- Plain UDP and authenticated UDPSEC ingress.
+- `!AIVDM` and `!AIVDO` extraction and out-of-order multipart assembly.
+- Controlled NMEA TAG `s`, `c`, and `g` handling.
+- Legacy global deduplication and broadcast forwarding.
+- Logical `source_id`-to-`target_id` routing with target-scoped deduplication.
+- Static routing plus opt-in runtime `routing.status`, `routing.replace`, and `routing.disable`.
+- UDP egress, ingress allow-lists, and optional outbound source-address binding.
+- `nmea_sproxy` relations from one local UDP or serial input to one UDPSEC or explicitly trusted plain UDP output.
 
-## Start Here
+## Implemented and future boundary
 
-- [Quick Start](Quick-Start) for repository and installed workflows.
-- [Architecture](Architecture) for the current process model and data/control plane boundaries.
-- [Configuration](Configuration) for the main configuration surface.
-- [Inputs and Outputs](Inputs-and-Outputs) for direct AISMixer adapters.
-- [Routing Engine](Routing-Engine) for legacy broadcast mode, routing mode, identities, zones, and routes.
-- [Runtime Routing Control](Runtime-Routing-Control) for `aismixerctl` and the Unix control socket.
-- [Network Endpoint Controls](Network-Endpoint-Controls) for `allow_from` and `source_ip`.
-- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for station-side proxy deployments.
-- [Installation and Operations](Installation-and-Operations) for system layout and lifecycle scripts.
-- [Roadmap](Roadmap) for implemented baseline versus planned work.
+Python is both the current runtime and the normative behavioural reference. Observable processing semantics are documented and tested, but no native processor, native API, ABI, or binding exists.
 
-## Implemented And Planned
+Deduplication, multipart assembly, forwarding-owned metadata, secure replay/session/nonce state, and routing snapshots are process-local. Restart loses runtime routing changes and secure state; neither is durable or shared between processes.
 
-Implemented capabilities include direct `!AIVDM` and `!AIVDO` processing, direct UDP ingress, direct UDPSEC ingress, `nmea_sproxy` serial input, `nmea_sproxy` UDPSEC and trusted plain UDP output, static logical routing, runtime routing replacement/disable/status, logical zones, target-scoped deduplication, endpoint ACLs, outbound source-address binding, repository-managed systemd units, `RuntimeDirectory=aismixer`, and a globally installed `aismixerctl` wrapper in the installed AISMixer workflow.
+Coordinator and worker processes, IPC state distribution, configuration reload, persistent runtime routing, additional egress adapters, spoof or anomaly detection, and long-term AIS storage or analytics remain future work. See [Operational Boundaries](Known-Limitations), [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation), and [Roadmap](Roadmap).
 
-Planned or not implemented capabilities include a dedicated AISMixer service user/group, persistent runtime routing state, configuration watching or reload, dynamic adapter lifecycle, multiprocessing coordinator and workers, IPC routing synchronization, P2P routing exchange, Docker support, additional egress adapters, spoof/anomaly detection, and long-term AIS storage or analytics.
+## Explore the Wiki
 
-## External Links
+### Getting started
+
+- [Quick Start](Quick-Start)
+- [Installation and Operations](Installation-and-Operations)
+- [Configuration and Examples](Configuration)
+- [Inputs and Outputs](Inputs-and-Outputs)
+
+### Architecture and processing
+
+- [Architecture Overview](Architecture)
+- [Processing and Routing Model](Data-Plane)
+- [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
+- [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
+- [TAG Handling](TAG-Handling)
+- [Deduplication](Deduplication)
+- [Routing Engine](Routing-Engine)
+- [Runtime Routing Control](Runtime-Routing-Control)
+
+### Security, status, and evolution
+
+- [UDPSEC Security and State](Security-Model)
+- [`nmea_sproxy` Operations](Secure-UDP-and-nmea-sproxy)
+- [Operational Boundaries](Known-Limitations)
+- [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation)
+- [Architecture Evolution](Architecture-Evolution)
+
+## Project documents
 
 - [Main repository](https://github.com/iliyan85/aismixer)
-- [Examples](https://github.com/iliyan85/aismixer/tree/main/examples)
-- [Public website](https://aismixer.net/)
+- [Public website](https://aismixer.net)
+- [Trilingual README](https://github.com/iliyan85/aismixer/blob/main/README.md)
+- [Normative behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+- [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md)
+- [Security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md)
+- [`nmea_sproxy` operator guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)
+- [Configuration examples](https://github.com/iliyan85/aismixer/tree/main/examples)
