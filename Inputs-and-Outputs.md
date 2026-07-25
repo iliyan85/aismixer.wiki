@@ -14,6 +14,12 @@ Direct processing accepts both `!AIVDM` and `!AIVDO` sentences from UDP and UDPS
 
 Each configured UDP or UDPSEC listener can have an input-level `allow_from` ACL. See [Network Endpoint Controls](Network-Endpoint-Controls).
 
+Built-in UDP and UDPSEC inputs enqueue immutable `IngressFrame` objects. The
+two producers preserve their established text behavior explicitly rather than
+guessing text provenance from payload bytes. See
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+for the common processing path.
+
 ## Plain UDP Input
 
 ```yaml
@@ -34,6 +40,18 @@ The canonical plain UDP `source_id` is selected in this order:
 
 The input ID or alias may also be used as emitted TAG `s` metadata when the global `station_id` is empty, but routing uses `source_id`, not TAG `s`.
 
+The UDP producer preserves the historical normalization order:
+
+```python
+data.decode("utf-8", errors="ignore").strip()
+```
+
+It encodes that normalized text back to UTF-8 as the frame payload. Python
+Unicode whitespace stripping is therefore compatibility behavior, and a
+datagram normalized to an empty string still produces an accepted empty frame.
+The frame records `PayloadTextMode.UTF8_IGNORE`. This producer performs decoding
+and re-encoding; it is not a zero-copy path.
+
 ## UDPSEC Input
 
 ```yaml
@@ -53,6 +71,12 @@ udpsec:<authenticated-station-id>
 ```
 
 `sec_inputs[].id` is listener or TAG-alias metadata. It does not replace the authenticated routing identity.
+
+Accepted UDPSEC NMEA text is not stripped. The producer converts it with
+built-in `str.encode(..., errors="surrogatepass")`, records the explicit
+`PayloadTextMode.UTF8_SURROGATEPASS` text mode, and stores the resulting bytes
+in an `IngressFrame`. Non-string secure payload values do not produce queue
+items.
 
 ## Output
 
@@ -80,5 +104,9 @@ Unnamed forwarders are valid in legacy broadcast mode but cannot be route target
 `forwarders[].source_ip` optionally binds the outbound UDP socket to a literal local IPv4 or IPv6 address. When omitted, the operating system selects the source address. The source port remains automatically selected.
 
 Only UDP egress is currently implemented.
+
+Processing and forwarding output remains string-based NMEA/TAG data through the
+existing forwarder APIs. Emitted lines retain the established CRLF line ending;
+Campaign C did not add an output protocol or a bytes-native output API.
 
 See [Architecture Overview](Architecture), [UDPSEC Security and State](Security-Model), and [Operational Boundaries](Known-Limitations) for identity, state, and adapter limits.

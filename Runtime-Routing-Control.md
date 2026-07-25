@@ -39,7 +39,13 @@ Successful `routing.replace` and `routing.disable` operations replace the immuta
 
 The CLI does not automatically retry stale updates. Operators should fetch fresh status and intentionally retry with the current generation.
 
-The accepted string event currently being processed keeps its captured snapshot. A successful replacement or disable operation affects the next accepted string event to reach the event boundary, not the current event. Intervening rejected non-string events acquire no snapshot or routing match.
+Each valid queue item first reaches the accepted `IngressFrame` boundary,
+either directly or through the legacy `IngressEvent` adapter. The forwarding
+loop captures one snapshot per accepted frame and, only when its table is
+active, matches `frame.source_id` once. All sentences from that frame keep the
+same decision. A successful replacement or disable operation affects the next
+accepted frame, while invalid compatibility events and unsupported queue items
+acquire no snapshot or routing match.
 
 See the [Behavioural Contract](Behavioural-Contract) for the exact snapshot boundary.
 

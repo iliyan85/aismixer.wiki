@@ -11,16 +11,25 @@ Python remains:
 - the owner of the current data-plane semantics; and
 - the basis for regression and future differential testing.
 
-Campaign A made observable processing behavior explicit. Campaign B made state ownership, clocks, TTL boundaries, limits, lifecycle outcomes, and statistics explicit. Together, they reduce the amount of behavior that a future implementation would have to infer from incidental code structure.
+Campaign A made observable processing behavior explicit. Campaign B made state ownership, clocks, TTL boundaries, limits, lifecycle outcomes, and statistics explicit. Campaign C then established the implemented representation boundary: immutable `IngressFrame` transport, explicit `PayloadTextMode`, bytes-native scanning into immutable half-open spans, parse-once `ParsedSentence` metadata, and production entry through `feed_parsed_outcome()`.
 
-## Differential conformance surface
+That production entry shares one lifecycle implementation with the supported
+legacy string `feed_outcome()` API. The Python assembler still materializes
+and stores sentence strings, and forwarding output remains string-based.
+Together, the three campaigns reduce the behavior that future work would have
+to infer from incidental code structure.
 
-A future implementation could be compared with the Python reference through observable results:
+## Differential conformance reference points
+
+The tested Python behaviour exposes observable reference points that a future
+implementation could compare. They are not yet a stable processor contract or
+formal differential-conformance surface:
 
 | Surface | Examples |
 |---|---|
 | Output | Ordered NMEA sentences and their outbound TAG metadata |
-| Routing | Selected named `target_id` values for an accepted event |
+| Representation | Direct frames, valid legacy-event adaptation, scanner spans, and parsed metadata |
+| Routing | Selected named `target_id` values from the one snapshot and optional `frame.source_id` match for an accepted frame |
 | Deduplication | Global or target-scoped accept/suppress decisions |
 | Assembly | Lifecycle status, ordered completion, and discarded keys |
 | Metadata | Selected TAG `s`, minimum valid multipart `c`, and preserved or generated `g` |
@@ -41,16 +50,22 @@ differential conformance
 possible future staged native processing
 ```
 
-The last stage is explicitly future. The current [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md) emphasizes staged process architecture and avoiding a single large rewrite; it does not commit to a native processor.
+The last stage is explicitly future. A stable processor contract would have to
+be defined before it could serve as an API, ABI, or native implementation
+boundary. The current
+[Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md) does not
+commit to a native processor.
 
 ## Current non-claims
 
 - No native processor exists.
-- No data-plane rewrite has occurred.
+- No stable processor API or ABI has been defined.
 - No C or C++ API has been selected.
-- No ABI has been defined.
 - No binding or foreign-function technology has been selected.
-- No benchmark, throughput, latency, memory, or other performance claim follows from Campaign A or Campaign B.
+- The assembler and forwarding output are not bytes-native.
+- End-to-end zero-copy processing is not claimed.
+- No benchmark, throughput, latency, memory, or other performance claim follows from Campaign C.
+- No multiprocessing processor or worker architecture is implemented.
 - No compatibility promise extends beyond the documented and tested behavioural surface.
 
 ## Why the preparation matters
@@ -62,7 +77,8 @@ Explicit boundaries allow implementation work to be incremental:
 - Routing, assembly, deduplication, metadata, and secure state have testable lifecycle edges.
 - Injected clocks and deterministic generators make time- and ID-sensitive comparisons reproducible.
 - Immutable statistics provide point-in-time state observations without mutating the system under test.
-- Process separation can begin with coordinator, ingress, or egress responsibilities without requiring an immediate processing-language change.
+- Any future process separation would require separately specified ownership,
+  supervision, and IPC boundaries; Campaign C did not introduce them.
 
 The preparation is therefore an architectural option, not a feature claim.
 

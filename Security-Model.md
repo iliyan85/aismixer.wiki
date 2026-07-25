@@ -281,7 +281,8 @@ All secure state is:
 ## Identity Used After Decryption
 
 The encrypted JSON `source_id` must match the station identity retained in the
-session. An accepted event then receives the routing identity:
+session. An accepted secure NMEA payload becomes an `IngressFrame` with the
+routing identity:
 
 ```text
 udpsec:<authenticated-station-id>

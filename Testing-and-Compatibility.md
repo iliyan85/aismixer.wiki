@@ -12,8 +12,14 @@ Do not hardcode a suite count in current documentation or release notes; the sui
 
 The current suite covers:
 
-- ingress-event acceptance and recovery after rejected input;
-- supported VDM/VDO extraction;
+- direct `IngressFrame` production, legacy `IngressEvent` adaptation, explicit
+  payload text modes, and recovery after rejected input;
+- bytes-native VDM/VDO scanning, immutable half-open spans, and
+  `ParsedSentence` parse-once metadata;
+- one routing snapshot and, for an active table, one `frame.source_id` match
+  per accepted frame;
+- production `feed_parsed_outcome()` assembly and compatibility with the
+  legacy string `feed_outcome()` API;
 - multipart ordering, duplicates, conflicts, expiry, limits, capacity, reset, and statistics;
 - forwarding-owned TAG `s`, `c`, and `g` behavior;
 - global and target-scoped deduplication, limits, reset, and statistics;
@@ -38,9 +44,17 @@ Deduplication, assembly, and secure state accept or use controllable monotonic o
 
 Their frozen statistics snapshots can be compared without advancing clocks or performing cleanup. Earlier snapshots remain unchanged. These inspection surfaces support regression and future differential conformance, but no runtime metrics exporter currently exposes them.
 
-## Differential-conformance surface
+Campaign C changed the production representation path without replacing the
+established lifecycle model: the scanner is bytes-native, while the Python
+assembler materializes and stores sentence strings and forwarding remains
+string-based.
 
-Any future processing implementation should be compared with Python for observable outputs rather than private object layout:
+## Future differential-conformance inputs
+
+Any future processing implementation should be compared with Python for
+observable outputs rather than private object layout. These tested observables
+are inputs to future conformance design, not a stable processor contract or
+formal differential-conformance surface:
 
 - ordered NMEA sentences;
 - emitted TAG metadata;
@@ -50,6 +64,11 @@ Any future processing implementation should be compared with Python for observab
 - deterministic discarded keys;
 - explicit no-output cases; and
 - contract-relevant statistics.
+
+The Python implementation remains the behavioural reference. A stable
+processor contract, native implementation or bindings, benchmarks, and
+multiprocessing architecture remain deferred work rather than compatibility
+claims.
 
 See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 

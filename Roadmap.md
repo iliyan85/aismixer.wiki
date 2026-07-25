@@ -22,6 +22,16 @@ The current Python service implements:
 - hard-bounded UDPSEC replay/session/nonce state; and
 - repository-managed systemd and lifecycle-script support.
 
+Campaign C completed the current data-representation foundation:
+
+- immutable ingress frames;
+- direct UDP and UDPSEC producer frames;
+- one legacy `IngressEvent` compatibility adapter into the frame path;
+- bytes-native sentence scanning;
+- immutable half-open scanner spans;
+- parse-once NMEA fragment and relevant TAG metadata; and
+- production assembler integration through `feed_parsed_outcome()`.
+
 `nmea_sproxy` implements one local UDP or serial input to one UDPSEC or explicit plain UDP output. It is not a mixer or routing engine.
 
 ## Operational deployment hardening
@@ -79,8 +89,26 @@ Ideas that remain unimplemented include:
 - geographic, MMSI, vessel, or payload-aware filtering; and
 - richer monitoring, metrics, and health reporting.
 
-## Native-processing boundary
+## Deferred processing and adapter work
 
-The roadmap does not commit to a native processor. The separate [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation) explains how the tested Python behavior could support future differential conformance without claiming an implementation, interface, schedule, or performance result.
+Campaign C established a representation boundary; it did not deliver the
+following work:
 
-See [Architecture Evolution](Architecture-Evolution) for Campaign A and Campaign B history and [Operational Boundaries](Known-Limitations) for the current non-goals.
+- a stable processor API, ABI, or implementation contract;
+- a differential processor-conformance surface;
+- a native implementation or C/C++ bindings;
+- bytes-native assembler or output state;
+- benchmarks, profiling, or performance claims;
+- multiprocessing, coordinator, or worker ownership; or
+- a broader ingress and egress adapter architecture.
+
+These items remain deferred and carry no dates. The Python implementation
+remains the behavioural reference. The separate
+[Native-Ready Reference Foundation](Native-Ready-Reference-Foundation)
+explains how its tested behavior could support future differential conformance
+without claiming an implementation, interface, schedule, or performance
+result.
+
+See [Architecture Evolution](Architecture-Evolution) for Campaign A, B, and C
+history and [Operational Boundaries](Known-Limitations) for the current
+non-goals.

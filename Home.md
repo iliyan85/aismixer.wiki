@@ -9,18 +9,34 @@ AIS receiver or application
         |
 UDP / UDPSEC / nmea_sproxy
         |
-IngressEvent
+immutable IngressFrame
         |
-NMEA extraction and multipart assembly
+representation-agnostic mixer queue
         |
-TAG metadata and deduplication
+frame compatibility boundary
         |
-logical routing
+bytes-native scanning and parse-once metadata
+        |
+parsed multipart assembly
+        |
+TAG metadata, deduplication, and captured routing result
         |
 named UDP egress targets
 ```
 
-The current data plane runs in one Python process. An optional POSIX Unix-domain control socket lets `aismixerctl` inspect, replace, or disable the active routing snapshot without changing the startup configuration file.
+The built-in UDP and UDPSEC producers now enqueue immutable `IngressFrame`
+objects. Scanning is bytes-native, relevant fragment and TAG metadata is parsed
+once, and `feed_parsed_outcome()` is the production assembler path. The Python
+implementation remains the behavioural reference and still materializes
+sentence strings for assembly and output.
+
+See the
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+for the detailed Campaign C architecture.
+
+The current data plane runs in one Python process. An optional POSIX
+Unix-domain control socket lets `aismixerctl` inspect, replace, or disable the
+active routing snapshot without changing the startup configuration file.
 
 ## Current capabilities
 
@@ -53,6 +69,7 @@ Coordinator and worker processes, IPC state distribution, configuration reload, 
 ### Architecture and processing
 
 - [Architecture Overview](Architecture)
+- [Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
 - [Processing and Routing Model](Data-Plane)
 - [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
@@ -71,6 +88,7 @@ Coordinator and worker processes, IPC state distribution, configuration reload, 
 
 ## Project documents
 
+- [Community and Contact](Community-and-Contact)
 - [Main repository](https://github.com/iliyan85/aismixer)
 - [Public website](https://aismixer.net)
 - [Trilingual README](https://github.com/iliyan85/aismixer/blob/main/README.md)

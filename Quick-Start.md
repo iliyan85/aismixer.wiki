@@ -15,13 +15,18 @@ AISMixer loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `c
 Both repository and installed workflows process direct `!AIVDM` and `!AIVDO` input in this order:
 
 ```text
-accepted-string event
-    -> routing snapshot and source match when configured
-    -> NMEA extraction
-    -> multipart assembly and metadata selection
+accepted IngressFrame (direct or adapted from a legacy IngressEvent)
+    -> one routing snapshot; match frame.source_id only when the table is active
+    -> bytes-native scanning and ParsedSentence metadata
+    -> multipart assembly through feed_parsed_outcome() and metadata selection
     -> deduplication
-    -> forwarding
+    -> string-based forwarding
 ```
+
+The Python assembler still materializes and stores sentence strings; Campaign C
+did not make assembly or output bytes-native. See
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+for the detailed representation boundaries.
 
 See the [Behavioural Contract](Behavioural-Contract) for exact processing semantics.
 

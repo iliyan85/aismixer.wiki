@@ -10,6 +10,7 @@
 ## Architecture and Processing
 
 - [Architecture Overview](Architecture)
+- [Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
 - [Processing and Routing Model](Data-Plane)
 - [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)
@@ -30,6 +31,7 @@
 
 ## Project and Reference
 
+- [Community and Contact](Community-and-Contact)
 - [Architecture Evolution](Architecture-Evolution)
 - [Roadmap](Roadmap)
 - [Glossary](Glossary)

@@ -1,23 +1,29 @@
 # Processing and Routing Model
 
-This page follows one accepted `IngressEvent` through the current Python data plane. The [Architecture Overview](Architecture) describes component ownership; the [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md) is normative for exact observable edge cases.
+This page follows one accepted `IngressFrame` through the current Python data
+plane. The [Architecture Overview](Architecture) describes component
+ownership, the
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+explains Campaign C in detail, and the
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+is normative for exact observable edge cases.
 
-## Event sequence
+## Frame sequence
 
 ```text
 queue retrieval
     |
-isinstance(raw_line, str)
+direct IngressFrame or one legacy IngressEvent adapter
     |
 capture routing snapshot
     |
-match source_id once when a table is active
+match frame.source_id once when a table is active
     |
-extract supported AIS NMEA sentences in input order
+scan frame bytes into immutable half-open spans
     |
-parse immediately preceding TAG metadata
+parse fragment and associated TAG metadata once
     |
-single fast path or multipart assembly
+feed_parsed_outcome()
     |
 resolve forwarding-owned multipart metadata
     |
@@ -28,21 +34,34 @@ write outbound TAG metadata
 send to UDP destination(s)
 ```
 
-## Event boundary
+## Frame boundary
 
-The forwarding core accepts `str` instances, including subclasses. It ignores any other `raw_line` value before routing or extraction and continues consuming later events.
+Built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects, and
+`mixer_loop()` transports queue items unchanged. The forwarding core accepts a
+direct frame by object identity.
 
-An accepted string can contain zero, one, or several supported AIS sentences. With routing enabled, even a string containing no accepted sentence acquires its event-level snapshot and match, then produces no output.
+Legacy `IngressEvent` remains supported through one adapter when `raw_line` is
+a `str`, including a subclass. A non-string compatibility payload and any
+unsupported queue item are ignored before routing or scanning; later items
+continue normally. After adaptation there is only one processing pipeline.
 
-## One routing decision per event
+An accepted frame can contain zero, one, or several supported AIS sentences.
+With routing enabled, even an empty frame or one containing no accepted
+sentence acquires its frame-level snapshot and match, then produces no output.
 
-When `RoutingState` is supplied, the consumer captures one immutable snapshot for the accepted string event:
+## One routing decision per frame
 
-1. If the snapshot contains a table, it matches the event's routing `source_id` once.
+When `RoutingState` is supplied, the consumer captures one immutable snapshot
+for the accepted frame:
+
+1. If the snapshot contains a table, it matches `frame.source_id` once.
 2. All extracted sentences reuse the same matched target tuple.
-3. A concurrent `routing.replace` or `routing.disable` affects the next accepted string event.
+3. A concurrent `routing.replace` or `routing.disable` affects a later accepted
+   frame.
 
-A non-string event acquires no snapshot. A missing routing state or snapshot with `table=None` uses legacy behavior.
+An invalid compatibility event or unsupported queue item acquires no snapshot.
+A missing routing state or snapshot with `table=None` uses legacy behavior and
+performs no route match.
 
 Routing identity is not emitted TAG metadata:
 
@@ -55,13 +74,27 @@ assembler key -> multipart correlation
 
 See [Routing Engine](Routing-Engine) for logical zones, route order, and canonical IDs.
 
-## Extraction and multipart timing
+## Scanning, parsing, and multipart timing
 
-The extractor recognizes supported VDM and VDO talker/family combinations, requires `*` plus two hexadecimal checksum characters, and preserves match order. It does not recompute the NMEA checksum.
+The bytes-native scanner recognizes supported VDM and VDO talker/family
+combinations, requires `*` plus two hexadecimal checksum characters, and
+preserves match order. It returns immutable half-open sentence and associated
+TAG spans into the original frame payload. Scanning itself does not decode or
+copy their text, and it does not recompute the NMEA checksum.
 
-A single sentence proceeds immediately. A multipart fragment may only update a pending group and produce no output. When a later event completes that group, the completing event's routing snapshot and target match govern the completed output.
+`ParsedSentence` retains those spans and the frame while fragment fields and
+relevant TAG metadata are parsed once. Production passes it to
+`feed_parsed_outcome()`. The legacy string APIs `feed()` and `feed_outcome()`
+remain available and converge on the same assembler lifecycle.
 
-The assembler returns original sentence strings in NMEA ordinal order. AISMixer does not decode and merge their AIS payload into a replacement sentence.
+A single sentence proceeds immediately. A multipart fragment may only update a
+pending group and produce no output. When a later frame completes that group,
+the completing frame's routing snapshot and target match govern the completed
+output.
+
+The Python assembler materializes and stores exact sentence strings and
+returns them in NMEA ordinal order. It is not bytes-native. AISMixer does not
+decode and merge their AIS payload into a replacement sentence.
 
 ## Logical deduplication
 
@@ -81,7 +114,7 @@ Ingress TAG metadata is not part of either deduplication key.
 | Behavior | Legacy mode | Routing mode |
 |---|---|---|
 | Active table | None | Immutable compiled `RoutingTable` |
-| Match | None | One `source_id` match per event |
+| Match | None | One `frame.source_id` match per frame |
 | Dedup scope | One global scope | One independent scope per `target_id` |
 | Egress | All configured UDP forwarders | Matched named UDP targets |
 | Unnamed forwarder | Allowed | Cannot be a route target |

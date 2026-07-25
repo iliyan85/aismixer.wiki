@@ -10,7 +10,7 @@ If this Wiki and the canonical contract differ, use the current production code 
 
 The contract covers observable behavior for:
 
-- ingress event acceptance;
+- ingress frame production and compatibility-event acceptance;
 - supported AIS NMEA extraction;
 - multipart assembly and lifecycle outcomes;
 - forwarding-owned TAG metadata;
@@ -24,15 +24,19 @@ It is not an AIS semantic decoder, storage or analytics specification, spoof-det
 ## Processing pipeline
 
 ```text
-IngressEvent
+UDP / UDPSEC producer
     |
-accepted-string boundary
+immutable IngressFrame
     |
-one routing snapshot and optional source match
+representation-agnostic queue
     |
-NMEA and ingress TAG extraction
+direct frame / one legacy IngressEvent adapter
     |
-multipart assembly
+one routing snapshot and optional frame.source_id match
+    |
+bytes-native scan spans and ParsedSentence metadata
+    |
+feed_parsed_outcome()
     |
 forwarding metadata selection
     |
@@ -51,11 +55,26 @@ Exact duplicates do not refresh dedup entries, multipart groups, handshake repla
 
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) for the comparative owner model.
 
-## Event and extraction boundaries
+## Frame and scanning boundaries
 
-`IngressEvent.raw_line` must satisfy `isinstance(raw_line, str)`. Non-string values are ignored before routing and extraction, and later queued events continue normally.
+Built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects.
+`mixer_loop()` transports queue items unchanged. A direct frame crosses the
+compatibility boundary by object identity; a legacy `IngressEvent` is adapted
+once when `raw_line` satisfies `isinstance(raw_line, str)`. Invalid
+compatibility events and unsupported queue items are ignored before routing
+and scanning, and later queued items continue normally.
 
-The extractor accepts supported VDM and VDO talker/family combinations in input order. It requires checksum-field syntax of `*` followed by two hexadecimal characters but does not verify checksum arithmetic. A TAG block is associated only when its closing backslash immediately precedes the sentence.
+The bytes-native scanner accepts supported VDM and VDO talker/family
+combinations in input order. It requires checksum-field syntax of `*` followed
+by two hexadecimal characters but does not verify checksum arithmetic. A TAG
+block is associated only when its closing backslash immediately precedes the
+sentence.
+
+Scanner results contain immutable half-open spans into the original frame.
+The scanner does not decode or copy sentence or TAG text. `ParsedSentence`
+retains the frame and spans while fragment fields and relevant TAG metadata are
+parsed once. The Python assembler later materializes sentence strings, so this
+is not an end-to-end zero-copy or fully bytes-native data plane.
 
 ## Multipart identity and outcomes
 
@@ -68,7 +87,10 @@ AssemblyKey = tuple[str, str, str, int]
 
 The runtime assembler identity is the ingress peer IP and port. It is distinct from routing `source_id`. TAG `g` and the current fragment ordinal are not `AssemblyKey` fields.
 
-`feed_outcome()` distinguishes:
+Production calls `feed_parsed_outcome()` with fragment metadata already
+retained by `ParsedSentence`. The legacy string APIs `feed()` and
+`feed_outcome()` remain valid compatibility surfaces. Parsed and string entry
+points converge on the same lifecycle implementation and distinguish:
 
 | Status | Meaning |
 |---|---|
@@ -130,9 +152,14 @@ See [UDPSEC Security and State](Security-Model) for verified limits, replacement
 
 ## Routing snapshot boundary
 
-When routing state is present, the consumer captures one immutable snapshot for each accepted string event. If it contains a table, the event's `source_id` is matched once. All supported sentences from that event use the same result.
+When routing state is present, the consumer captures one immutable snapshot for
+each accepted direct or successfully adapted frame. If it contains a table,
+`frame.source_id` is matched once. All supported sentences from that frame use
+the same result.
 
-A concurrent replacement affects the next accepted string event. A non-string event acquires no snapshot. A missing table uses legacy broadcast and global deduplication.
+A concurrent replacement affects a later accepted frame. An invalid
+compatibility event or unsupported item acquires no snapshot. A missing table
+uses legacy broadcast and global deduplication.
 
 ## Statistics and reset surfaces
 
@@ -153,12 +180,24 @@ Multipart fragments and target destinations are sent sequentially. Dedup admissi
 
 ## Native conformance
 
-Python remains the implemented and normative reference. A future implementation can be compared through ordered sentences, TAG metadata, routing targets, dedup decisions, lifecycle outcomes and discarded keys, explicit no-output cases, and contract-relevant statistics.
+Python remains the implemented and normative reference. Campaign C made the
+ingress frame, byte-span scanner, parsed metadata, and assembler entry boundary
+explicit. A future implementation can be compared through ordered sentences,
+TAG metadata, routing targets, dedup decisions, lifecycle outcomes and
+discarded keys, explicit no-output cases, and contract-relevant statistics.
 
 No native processor, C or C++ API, ABI, binding technology, or performance claim is defined. See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
 ## Architecture history
 
-Campaign A consolidated observable Python behavior and differential-test seams. Campaign B made state ownership, clocks, TTLs, limits, lifecycle outcomes, and immutable statistics explicit. Neither history changes the rule that current production code and the canonical contract are the source of truth.
+Campaign A consolidated observable Python behavior and differential-test
+seams. Campaign B made state ownership, clocks, TTLs, limits, lifecycle
+outcomes, and immutable statistics explicit. Campaign C introduced immutable
+ingress frames, bytes-native scanning, immutable spans, parse-once fragment and
+TAG metadata, and the parsed assembler production path while preserving the
+established lifecycle and output behavior.
+
+No campaign changes the rule that current production code and the canonical
+contract are the source of truth.
 
 See [Architecture Evolution](Architecture-Evolution).

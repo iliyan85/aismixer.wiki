@@ -7,8 +7,29 @@ checksum.
 
 Current output-related fields are TAG `s`, `c`, and `g`. TAG metadata is not
 routing identity, multipart assembler identity, or part of the deduplication
-key. The [Behavioural Contract](Behavioural-Contract) remains normative for
-exact compatibility cases.
+key. The
+[canonical behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+remains normative for exact compatibility cases.
+
+## Campaign C Representation Boundary
+
+Campaign C changed the internal representation without changing the ownership
+or selection rules below. Each associated TAG block is parsed once into the
+sentence's immutable `ParsedSentence` metadata. Forwarding uses those parsed
+values instead of reparsing the frame for every accepted sentence.
+
+The parsed representation keeps compatibility distinctions explicit:
+
+- an absent TAG `s` field is distinct from an explicitly empty `s:`;
+- exact TAG `c` text is retained separately from its optional integer timestamp
+  candidate, so malformed `c:²` remains visible as text but has no integer
+  candidate and cannot terminate the forwarding consumer; and
+- structural TAG `g` parsing is distinct from determining whether its group ID
+  is a preservable candidate.
+
+For a legacy `IngressEvent`, the leading-event TAG `s` fallback is preserved
+through one bounded parse of the resulting frame. After that compatibility
+step, direct frames and legacy events use the same parse-once path.
 
 ## Ownership Boundary
 
@@ -58,7 +79,7 @@ The chosen value is stripped, characters outside `[A-Za-z0-9_]` become `_`,
 and output is limited to 15 characters.
 
 Routing does not use this value. Routing matches the opaque internal
-`IngressEvent.source_id` described in [Routing Engine](Routing-Engine). Routing
+`frame.source_id` described in [Routing Engine](Routing-Engine). Routing
 IDs are not TAG-sanitized or truncated, and an authenticated UDPSEC station ID
 remains separate from any emitted label.
 
@@ -80,9 +101,13 @@ part and total agree with the NMEA fragment fields.
 
 `c_preserve_ingress_c` defaults to `true`.
 
-A valid ingress candidate is non-empty and satisfies `str.isdigit()`. For a
-multipart generation, AISMixer converts candidates to integers and retains the
-numeric minimum:
+`ParsedSentence` retains the exact ingress `c` text separately from an optional
+integer timestamp candidate. A candidate must be non-empty, satisfy the
+established digit-only check, and convert successfully to an integer. Thus
+`c:²` remains available as exact text but has no integer candidate.
+
+For a multipart generation, AISMixer retains the numeric minimum of the valid
+integer candidates:
 
 - selection is independent of arrival order;
 - the ordinal that completes the group has no special timestamp priority;

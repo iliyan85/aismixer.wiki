@@ -8,6 +8,7 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 |---|---|---|
 | AISMixer ingress | Implemented | Plain UDP and authenticated UDPSEC |
 | AISMixer egress | Implemented | UDP only |
+| Data representation | Implemented | Immutable `IngressFrame`, bytes-native scanning, parse-once `ParsedSentence`; Python assembly and output remain string-based |
 | Logical routing | Implemented | Static configuration; named UDP targets |
 | Runtime routing control | Implemented, opt-in | POSIX Unix-domain socket only |
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
@@ -54,7 +55,10 @@ See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Secur
 - There is no retained runtime routing rollback history.
 - There is no distributed or peer-to-peer routing exchange.
 
-One accepted string event keeps one immutable routing decision. A table update applies to the next accepted string event, not the event already in progress.
+One accepted `IngressFrame`, direct or adapted from a valid legacy
+`IngressEvent`, keeps one immutable routing decision. A source match against
+`frame.source_id` occurs only when the captured table is active. A table update
+applies to the next accepted frame, not the frame already in progress.
 
 ## Control plane and authorization
 
@@ -88,9 +92,12 @@ One accepted string event keeps one immutable routing decision. A table update a
 
 - The current runtime is Python.
 - No native processor exists.
-- No C or C++ API, ABI, or binding technology is defined.
-- Campaign A and Campaign B do not establish a benchmark or performance claim.
-- No data-plane rewrite has occurred.
+- No stable processor API or ABI, C or C++ API, or binding technology is defined.
+- Campaign C established a representation boundary, not a benchmark,
+  throughput, latency, memory, or other performance claim.
+- Scanning is bytes-native, but the Python assembler materializes and stores
+  sentence strings and output remains string-based.
+- End-to-end zero-copy processing is not claimed.
 
 See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 

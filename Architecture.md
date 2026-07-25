@@ -9,18 +9,20 @@ Coordinator, ingress-worker, and egress-worker processes, IPC state distribution
 ```text
 plain UDP listener                 UDPSEC listener
         |                                |
-        |                       authentication/decryption
+normalization                  authentication/decryption
         +---------------+----------------+
                         |
-                   IngressEvent
+              immutable IngressFrame
                         |
-              accepted-string boundary
+          representation-neutral queue
                         |
-            one immutable routing snapshot
+ direct frame / legacy IngressEvent adapter
                         |
-              NMEA and TAG extraction
+       one routing snapshot / optional source match
                         |
-                multipart assembler
+ bytes-native scanner and parse-once parser
+                        |
+          parsed multipart assembler path
                         |
        forwarding-owned TAG s / c / g context
                         |
@@ -37,12 +39,14 @@ aismixerctl -> Unix socket -> control protocol -> RoutingState
 
 | Component | Responsibility |
 |---|---|
-| `aismixer.py` | Loads configuration, starts ingress and forwarding tasks, owns normal runtime wiring, runs the data-plane loop, and starts the optional control service. |
+| `aismixer.py` | Loads configuration, starts ingress and forwarding tasks, transports queue items unchanged, owns the frame-processing loop, and starts the optional control service. |
 | `nmea_sproxy` | Station-side process that maps one local UDP or serial input to one configured UDPSEC or explicit plain UDP output. |
 | `aismixerctl.py` | CLI client for the local routing-control socket. It sends control requests; it does not compile or install routes itself. |
-| `assembler.py` | Owns multipart NMEA fragment groups, lifecycle outcomes, limits, and assembler statistics. |
+| `core/ingress_frame.py` | Defines immutable ingress frames, explicit payload text modes, producer helpers, and the legacy compatibility adapter. |
+| `core/nmea_scanner.py` | Scans frame bytes and returns immutable half-open sentence and TAG spans. |
+| `core/parsed_sentence.py` | Parses fragment and relevant TAG metadata once while retaining the originating frame and spans. |
+| `assembler.py` | Owns multipart NMEA fragment groups, shared parsed/string lifecycle outcomes, limits, and assembler statistics. |
 | `dedup.py` | Owns the process-local duplicate cache and global or explicit target scopes. |
-| `meta_cleaner.py` | Extracts supported AIS NMEA sentences and identifies an immediately preceding TAG block. |
 | `meta_writer.py` | Constructs outbound NMEA TAG blocks and their checksums. |
 | `core/routing.py` | Compiles logical zones and ordered routes into an immutable `RoutingTable`. |
 | `core/routing_state.py` | Owns the current process-local routing snapshot and generation. |
@@ -50,13 +54,21 @@ aismixerctl -> Unix socket -> control protocol -> RoutingState
 | `core/routing_control_protocol.py` | Implements the versioned JSON request/response methods and errors. |
 | `core/routing_control_unix.py` | Provides POSIX Unix-domain NDJSON framing and socket lifecycle. |
 | `forwarder.py` | Owns UDP destinations, named `target_id` values, socket creation, broadcast, and targeted sends. |
-| `aismixer_secure.py` | Implements UDPSEC server-side authentication, session derivation, authenticated decryption, replay/session/nonce state, and secure ingress events. |
+| `aismixer_secure.py` | Implements UDPSEC server-side authentication, session derivation, authenticated decryption, replay/session/nonce state, and secure ingress frames. |
 
 ## Data plane
 
-### 1. Receive and identify ingress
+### 1. Produce and transport a frame
 
-A plain UDP or UDPSEC adapter creates an `IngressEvent`. It carries an internal routing `source_id`, an optional alias candidate for emitted TAG `s`, a remote IP where available, an assembler identity, and `raw_line`.
+The built-in plain UDP and UDPSEC adapters create immutable `IngressFrame`
+objects. A frame carries payload bytes, an internal routing `source_id`, an
+optional alias candidate for emitted TAG `s`, a remote IP where available, an
+assembler identity, ingress kind, and an explicit `PayloadTextMode`.
+
+Plain UDP preserves its historical UTF-8-ignore decode and Unicode `strip()`
+normalization before the normalized text is re-encoded. UDPSEC text is not
+stripped and uses surrogate-preserving conversion. `mixer_loop()` transports
+queue items unchanged without inspecting their representation.
 
 Plain UDP and UDPSEC do not use identical identities:
 
@@ -68,21 +80,39 @@ Plain UDP and UDPSEC do not use identical identities:
 
 Changing a source port can therefore create a new assembler identity even when routing identity is unchanged.
 
-### 2. Enforce the event boundary
+### 2. Enforce the frame compatibility boundary
 
-`raw_line` enters processing only when `isinstance(raw_line, str)` is true. A non-string value is rejected before routing, extraction, assembly, or deduplication. The consumer continues with later events.
+A direct `IngressFrame` is accepted by object identity. Legacy `IngressEvent`
+remains supported through one adapter when `raw_line` is a string, including a
+string subclass. A compatibility event with a non-string payload and any
+unsupported queue item are ignored before routing, extraction, assembly, or
+deduplication. The consumer continues with later items.
 
 ### 3. Capture routing once
 
-When a `RoutingState` is present, the loop captures one immutable snapshot for the accepted string event. If its table is active, `source_id` is matched once. Every supported sentence extracted from that event reuses the same table and match result.
+When a `RoutingState` is present, the loop captures one immutable snapshot for
+the accepted frame. If its table is active, `frame.source_id` is matched once.
+Every supported sentence extracted from that frame reuses the same table and
+match result.
 
-No state object, or a snapshot whose table is `None`, selects legacy broadcast behavior. A concurrent control update affects the next accepted string event, not the event already in progress.
+No state object, or a snapshot whose table is `None`, selects legacy broadcast
+behavior. A concurrent control update affects a later accepted frame, not the
+frame already in progress.
 
-### 4. Extract and assemble
+### 4. Scan, parse, and assemble
 
-The extractor finds supported `!AIVDM` and `!AIVDO` sentences in input order. It recognizes checksum-field syntax but does not recompute the NMEA checksum. A TAG block belongs to a sentence only when its closing backslash immediately precedes that sentence.
+The bytes-native scanner finds supported `!AIVDM` and `!AIVDO` sentences in
+input order and returns immutable half-open spans into the original frame
+payload. It recognizes checksum-field syntax but does not recompute the NMEA
+checksum. A TAG block belongs to a sentence only when its closing backslash
+immediately precedes that sentence.
 
-Single-sentence input uses the assembler's state-free fast path. Multipart fragments enter a group keyed by assembler identity plus NMEA sequential ID, channel, and declared total.
+`ParsedSentence` retains the frame and spans while parsing fragment and
+relevant TAG fields once. Production calls `feed_parsed_outcome()`.
+Single-sentence input uses the assembler's state-free fast path. Multipart
+fragments enter a group keyed by assembler identity plus NMEA sequential ID,
+channel, and declared total. The Python assembler still materializes and stores
+sentence strings; it is not bytes-native.
 
 ### 5. Resolve forwarding metadata
 
@@ -97,7 +127,11 @@ A single message is deduplicated by its exact extracted sentence. A completed mu
 
 Multipart fragments are emitted sequentially. Delivery is not transactional; a later send failure does not roll back fragments already sent.
 
-See [Processing and Routing Model](Data-Plane), [Multipart NMEA Assembly](Multipart-NMEA-Assembly), [TAG Handling](TAG-Handling), and [Deduplication](Deduplication).
+See
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary),
+[Processing and Routing Model](Data-Plane),
+[Multipart NMEA Assembly](Multipart-NMEA-Assembly),
+[TAG Handling](TAG-Handling), and [Deduplication](Deduplication).
 
 ## Control plane
 

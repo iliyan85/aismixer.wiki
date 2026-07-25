@@ -67,9 +67,29 @@ Campaign B focused on state as an architectural responsibility rather than an in
 
 The source repository records a Campaign B audit baseline in its canonical behavioural contract. That snapshot confirms a point in project history; its test counts are not permanent compatibility guarantees.
 
+## Campaign C: data representation
+
+Campaign C changed the production representation path while preserving the
+Campaign A and B observable and lifecycle semantics:
+
+- built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` values,
+  while valid legacy `IngressEvent` inputs cross one compatibility adapter;
+- each accepted frame receives one routing snapshot and, only for an active
+  table, one match against `frame.source_id`;
+- the scanner works on bytes and returns immutable half-open spans;
+- `ParsedSentence` carries parse-once fragment and relevant TAG metadata; and
+- production assembly enters through `feed_parsed_outcome()`, while the valid
+  legacy string `feed_outcome()` API converges on the same lifecycle.
+
+The Python assembler still materializes and stores sentence strings, and
+forwarding output remains string-based. Campaign C did not add a stable
+processor API or ABI, native code, end-to-end zero-copy processing, benchmarks,
+or multiprocessing.
+
 ## Architectural result
 
-The current reference now makes these questions answerable for each contract-relevant state item:
+The current Python reference now makes representation boundaries explicit and
+these questions answerable for each contract-relevant state item:
 
 ```text
 Who owns it?
@@ -97,7 +117,10 @@ The maintained [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.
 - additional egress and control transports;
 - maritime security, spoof/anomaly, and feed-quality research.
 
-Separately, the behavioural contract defines how any future native processing work could be evaluated through differential conformance. The roadmap does not commit to such a processor.
+Separately, the behavioural contract supplies the observable Python reference
+for possible future differential conformance. A stable processor contract,
+native implementation or bindings, bytes-native assembler/output state, and
+benchmarks remain deferred; the roadmap does not commit to such a processor.
 
 These are directions, not implemented guarantees. In particular, there is no multiprocessing coordinator, IPC state sharing, persistent routing, automatic reload, spoof detector, or native processor today.
 

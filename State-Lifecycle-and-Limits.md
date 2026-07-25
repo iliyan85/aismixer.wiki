@@ -13,7 +13,7 @@ running Python service.
 | State | Authoritative owner | Identity | Clock | TTL | Capacity | Duplicate refresh | Removal reasons | Durable |
 |---|---|---|---|---|---|---|---|---|
 | Deduplication entries | One process-local `Deduplicator` | `(scope, logical key)`; the scope is global or a `target_id` | Local monotonic clock | 30 seconds by default | Optional `max_entries`; current service wiring uses `None` | No | Expiry, capacity eviction, reset | No |
-| Multipart assembly groups | One process-local `AIVDMAssembler` | `(source_identity, sequential_id, channel, declared_total)`; runtime passes `IngressEvent.assembler_key` as `source_identity` | Local monotonic clock | 1.0 second by default | Optional `max_pending_groups`; current service wiring uses `None` | Exact duplicate: no; unique progress: yes | Expiry, conflict, completion, capacity eviction, reset | No |
+| Multipart assembly groups | One process-local `AIVDMAssembler` | `(source_identity, sequential_id, channel, declared_total)`; runtime passes `frame.assembler_key` as `source_identity` | Local monotonic clock | 1.0 second by default | Optional `max_pending_groups`; current service wiring uses `None` | Exact duplicate: no; unique progress: yes | Expiry, conflict, completion, capacity eviction, reset | No |
 | Multipart fragment declarations | `AIVDMAssembler` admission policy | Declared total on the incoming sentence | None before admission | Not applicable | Optional `max_fragments_per_group`; current service wiring uses `None` | Not applicable | Rejected as `LIMIT_EXCEEDED` before group state is touched | No |
 | Multipart TAG `s`, `c`, and `g` context | The active `forward_loop` | Exact assembler `AssemblyKey` | No independent clock | Follows the owning assembler generation | No independent capacity; current assembler group capacity is unbounded | Metadata on an exact duplicate may refine context without refreshing assembly TTL | Assembler-reported conflict, expiry, or capacity removal; completion; reset keys if reset is invoked | No |
 | Handshake replay records | Module-wide `SecureState` | Station ID, transmitted timestamp, and signature; peer address is excluded | Local monotonic clock | 60 seconds | 100,000 records | No | Expiry, capacity eviction | No |
@@ -44,6 +44,12 @@ Auxiliary queues and ordering indexes support expiry or deterministic eviction;
 they do not define a second state model. In particular, the assembler does not
 own output TAG `s`, `c`, or `g`. It reports discarded `AssemblyKey` values, and
 the forwarding layer consumes those keys to keep its metadata context aligned.
+
+Campaign C did not add a second assembler lifecycle. Production
+`ParsedSentence` values enter through `feed_parsed_outcome()`, while the legacy
+string `feed_outcome()` API remains valid; both converge on the same state
+transitions. The Python assembler still materializes and stores sentence
+strings.
 
 ## Clock Ownership
 
@@ -151,8 +157,11 @@ replacing with equivalent content or disabling an already-disabled table.
 Callers may supply `expected_generation`; a stale value rejects the operation
 without changing the current snapshot.
 
-The forwarding loop captures one table snapshot for each accepted string
-`IngressEvent`. An update during that event affects the next event, not work
+After direct frames and valid legacy `IngressEvent` values cross the
+compatibility adapter, the forwarding loop captures one routing snapshot for
+each accepted `IngressFrame`. It matches `frame.source_id` once only when that
+table is active, and every accepted sentence from the frame uses the same
+result. An update during that frame affects the next accepted frame, not work
 already using the captured table. Older immutable snapshots remain safe for
 existing readers, but `RoutingState` owns only the current snapshot and does
 not maintain durable history.

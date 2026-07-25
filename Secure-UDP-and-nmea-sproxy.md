@@ -69,6 +69,25 @@ does not claim ephemeral ECDH, forward secrecy, HKDF, or indefinite replay
 memory. Replay protection on the server is bounded by the exact TTL and capacity
 rules documented in [UDPSEC Security and State](Security-Model).
 
+## Campaign C Ingress Boundary
+
+After the established UDPSEC checks accept an NMEA message, its payload text
+becomes an immutable `IngressFrame`. Secure text is not stripped. It is
+converted with built-in `str.encode(..., errors="surrogatepass")`, and its frame
+records explicit `PayloadTextMode.UTF8_SURROGATEPASS` text provenance.
+
+An NMEA message with a required `payload` key whose value is not a string does
+not produce a frame or queue item. The accepted data nonce is retained and the
+session activity is processed before frame construction is attempted; this
+no-frame case does not terminate the listener, and later valid packets continue
+normally. These representation details do not alter the handshake,
+cryptographic, replay, or session-lifecycle rules described elsewhere on this
+page and in [UDPSEC Security and State](Security-Model).
+
+See
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+for the shared post-ingress pipeline.
+
 ## Session And Recovery Defaults
 
 The station-side defaults are:

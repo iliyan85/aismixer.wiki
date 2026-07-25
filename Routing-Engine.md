@@ -28,9 +28,25 @@ Route matching uses internal `source_id`. It does not use the emitted NMEA TAG `
 
 Unknown target IDs fail validation. Current route targets must reference named UDP forwarders already available in the running process.
 
-An event enters processing only when `isinstance(raw_line, str)` is true. Non-string events are ignored before routing and extraction. When routing state is present, the forwarding consumer captures one immutable snapshot for the accepted string event before extraction. If that snapshot contains an active table, it matches the internal `source_id` once; every accepted `!AIVDM` and `!AIVDO` sentence extracted from the event uses that same snapshot and match result. Routing is not decided separately for each extracted sentence.
+Built-in UDP and UDPSEC producers supply immutable `IngressFrame` objects.
+Legacy `IngressEvent` remains supported through one compatibility adapter when
+its `raw_line` satisfies `isinstance(raw_line, str)`. Invalid compatibility
+events and unsupported queue-item types are ignored before any routing snapshot
+or match.
 
-A concurrent routing replacement affects the next accepted string event to reach this boundary, not an event already being processed. Absent routing state, or a disabled snapshot with no table, selects legacy broadcast mode. See the [Behavioural Contract](Behavioural-Contract) for the exact event and snapshot boundary.
+When routing state is present, the forwarding consumer captures one immutable
+routing snapshot for each accepted frame before sentence extraction. If that
+snapshot contains an active table, it matches `frame.source_id` exactly once.
+Every accepted `!AIVDM` and `!AIVDO` sentence extracted from the frame uses the
+same snapshot and match result; routing is not decided separately for each
+sentence.
+
+A concurrent routing replacement affects the next accepted frame to reach this
+boundary, not a frame already being processed. Absent routing state, or a
+disabled snapshot with no table, selects legacy broadcast mode and global
+deduplication. See the [Behavioural Contract](Behavioural-Contract) and
+[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+for the exact compatibility and snapshot boundaries.
 
 ## Canonical Identities
 

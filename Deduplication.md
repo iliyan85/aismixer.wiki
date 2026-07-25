@@ -40,9 +40,9 @@ any fragment is emitted:
 - a tuple that differs in any fragment is a different logical message and may
   be emitted in full.
 
-Ingress TAG metadata is not part of either key. The extractor removes the TAG
-block from the sentence identity, and deduplication does not decode AIS payload
-semantics.
+Ingress TAG metadata is not part of either key. The scanner and parser retain
+the associated TAG in a span and metadata object separate from the matched
+sentence span, and deduplication does not decode AIS payload semantics.
 
 ## Scopes
 
@@ -64,7 +64,10 @@ sources routed to the same `target_id` share that target's logical-message
 scope.
 
 The target set comes from the one routing decision captured for the accepted
-string `IngressEvent`. Deduplication does not perform another route lookup.
+`IngressFrame`, whether it arrived directly or through the legacy
+`IngressEvent` adapter. When a routing table is active, that decision matches
+`frame.source_id` once; all accepted sentences from the frame share the result.
+Deduplication does not perform another route lookup.
 
 Scope independence is identity independence, not a separate capacity quota.
 If `max_entries` is configured in Python, the one cap is shared by:

@@ -10,7 +10,13 @@
 | egress | Output side of AISMixer; currently UDP forwarders. |
 | UDPSEC | AISMixer authenticated encrypted UDP transport used between `nmea_sproxy` and AISMixer. |
 | `nmea_sproxy` | Station-side proxy that forwards one local UDP or serial input to one UDPSEC or explicit plain UDP output. |
-| `IngressEvent` | Internal event passed from ingress adapters into the data plane. It carries `source_id`, TAG aliasing data, assembler identity, and raw input. |
+| `IngressFrame` | Immutable accepted-ingress representation containing a bytes payload, ingress and source identity, assembler key, TAG alias candidate, applicable peer data, and explicit payload text mode. Built-in UDP and UDPSEC producers enqueue frames directly. |
+| `IngressEvent` | Legacy compatibility input. A valid event with a string payload is adapted once to an `IngressFrame`; invalid compatibility events are ignored before routing. |
+| `PayloadTextMode` | Explicit frame text provenance used when text must be materialized: `UTF8_IGNORE` for direct bytes semantics or `UTF8_SURROGATEPASS` for compatible legacy and secure text. |
+| `ParsedSentence` | Parse-once scanner/parser result that retains its `IngressFrame`, immutable byte spans, fragment fields, and relevant TAG metadata until text slices are required. |
+| half-open span | Immutable byte range `[start, end)` whose start is included and end is excluded. Scanner spans point into the original frame payload. |
+| `feed_parsed_outcome()` | Production assembler entry point for `ParsedSentence` fragment data. It shares the established lifecycle implementation with legacy string APIs. |
+| `feed_outcome()` | Supported legacy string assembler API. It remains a compatibility surface, not the production scanner/parser entry point. |
 | `source_id` | Internal opaque routing identity for an ingress source, such as `udp:roof_receiver` or `udpsec:rPiAIS002`. |
 | `target_id` | Internal opaque routing identity for a named egress target, such as `udp:aishub`. |
 | logical zone | Named set expression that resolves to source IDs for routing. It is not a map area or AIS payload filter. |
@@ -20,7 +26,7 @@
 | generation | Process-local integer incremented each time routing is replaced or disabled. |
 | legacy broadcast mode | Mode used when no routing table is active; accepted output is deduplicated globally and sent to all UDP forwarders. |
 | routing mode | Mode used when a routing table is active; output is matched by `source_id` and sent to selected named targets. |
-| data plane | Runtime path that receives ingress events, captures routing decisions, extracts and assembles NMEA sentences, deduplicates output, writes TAG metadata, and forwards accepted sentences. |
+| data plane | Runtime path that accepts direct or adapted ingress frames, captures one routing decision per frame, scans bytes into parse-once sentence metadata, assembles NMEA strings, deduplicates output, writes TAG metadata, and forwards accepted sentences. |
 | control plane | Optional local Unix-domain routing-control path for status, replace, and disable operations. |
 | target-scoped deduplication | Routing-mode deduplication where each target ID has its own duplicate scope. |
 | `aismixerctl` | Installed and repository-available CLI client for the optional Unix-domain routing-control socket. |

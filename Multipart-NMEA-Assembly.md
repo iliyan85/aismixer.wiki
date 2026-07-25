@@ -1,13 +1,22 @@
 # Multipart NMEA Assembly
 
 AISMixer assembles multipart AIS NMEA sentences before deduplication and
-forwarding. Assembly operates on exact extracted NMEA sentence strings, not
-decoded AIS payload objects, and applies equally to `!AIVDM` and `!AIVDO`.
+forwarding. In the production path, fragment fields come from an immutable
+`ParsedSentence`, and assembly enters through `feed_parsed_outcome()`. The
+assembler does not split or reparse those fragment fields.
+
+The parsed entry point and the legacy string APIs `feed()` and `feed_outcome()`
+converge on the same lifecycle implementation. The Python compatibility
+assembler still materializes and stores exact extracted NMEA sentence strings,
+not decoded AIS payload objects, and is not a bytes-native assembler. These
+rules apply equally to `!AIVDM` and `!AIVDO`.
 
 The assembler is the authoritative owner of fragment groups. The forwarding
 loop separately owns multipart TAG context. The
 [Behavioural Contract](Behavioural-Contract) remains normative for exact
-observable edge cases.
+observable edge cases. Campaign A ordering, duplicate, conflict, and timeout
+semantics and Campaign B limits, expiry, reset, cleanup, and statistics remain
+unchanged.
 
 ## Exact Assembly Identity
 
@@ -18,7 +27,7 @@ AssemblyKey = tuple[str, str, str, int]  # source_identity, sequential_id, chann
 ```
 
 - `source_identity` is the assembler method's name for the ingress correlation
-  identity. The runtime supplies `IngressEvent.assembler_key`; current UDP and
+  identity. The runtime supplies `frame.assembler_key`; current UDP and
   UDPSEC adapters build it from the observed peer IP and port.
 - `sequential_id` is the exact NMEA field string, including an empty string.
 - `channel` is the exact NMEA field string.
@@ -137,8 +146,9 @@ Current service wiring does not enable this cap.
 
 ## Lifecycle Keys and TAG Context
 
-`feed_outcome()` returns `discarded_keys`, a deterministically sorted tuple of
-every group removed by that call. It can include:
+Production `feed_parsed_outcome()` and legacy `feed_outcome()` return
+`discarded_keys`, a deterministically sorted tuple of every group removed by
+that call. It can include:
 
 - an expired matching generation;
 - groups removed by an opportunistic expiry pass;
@@ -175,9 +185,10 @@ clock, limits, cumulative statistics, and historical peaks.
 - current and peak group counts;
 - current and peak fragment counts.
 
-Exactly one outcome count advances per `feed_outcome()` call. Reading
-statistics neither observes the clock nor performs cleanup, and an earlier
-snapshot remains unchanged.
+Exactly one outcome count advances when the shared lifecycle handles an
+arrival, whether it enters through production `feed_parsed_outcome()` or the
+legacy `feed_outcome()` or `feed()` APIs. Reading statistics neither observes
+the clock nor performs cleanup, and an earlier snapshot remains unchanged.
 
 ## Blank Sequential IDs
 
@@ -189,13 +200,14 @@ prove a common physical origin.
 
 ## Routing Timing
 
-`forward_loop` captures one immutable routing snapshot per accepted string
-`IngressEvent` and matches `source_id` once when a table is active. A non-string
-event is ignored before that boundary.
+The forwarding path captures one immutable routing snapshot per accepted frame
+and matches `frame.source_id` once when a table is active. Every supported
+sentence parsed from that frame shares the same routing result. Invalid legacy
+events and unsupported queue items are ignored before this boundary.
 
-For a group completed across several events, the event carrying the completing
+For a group completed across several frames, the frame carrying the completing
 fragment supplies the output routing snapshot and match. A replacement during
-an earlier pending generation can therefore affect the later completion event.
+an earlier pending generation can therefore affect the later completing frame.
 A snapshot with table `None` uses legacy broadcast behavior.
 
 See also [Architecture](Architecture),
