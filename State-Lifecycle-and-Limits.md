@@ -12,10 +12,10 @@ running Python service.
 
 | State | Authoritative owner | Identity | Clock | TTL | Capacity | Duplicate refresh | Removal reasons | Durable |
 |---|---|---|---|---|---|---|---|---|
-| Deduplication entries | One process-local `Deduplicator` | `(scope, logical key)`; the scope is global or a `target_id` | Local monotonic clock | 30 seconds by default | Optional `max_entries`; current service wiring uses `None` | No | Expiry, capacity eviction, reset | No |
-| Multipart assembly groups | One process-local `AIVDMAssembler` | `(source_identity, sequential_id, channel, declared_total)`; runtime passes `frame.assembler_key` as `source_identity` | Local monotonic clock | 1.0 second by default | Optional `max_pending_groups`; current service wiring uses `None` | Exact duplicate: no; unique progress: yes | Expiry, conflict, completion, capacity eviction, reset | No |
+| Deduplication entries | One process-local `Deduplicator`, owned by `PythonDataPlaneProcessor` | `(scope, logical key)`; the scope is global or a `target_id` | Local monotonic clock | 30 seconds by default | Optional `max_entries`; current service wiring uses `None` | No | Expiry, capacity eviction, reset | No |
+| Multipart assembly groups | One process-local `AIVDMAssembler`, owned by `PythonDataPlaneProcessor` | `(source_identity, sequential_id, channel, declared_total)`; the processor passes `frame.assembler_key` as `source_identity` | Local monotonic clock | 1.0 second by default | Optional `max_pending_groups`; current service wiring uses `None` | Exact duplicate: no; unique progress: yes | Expiry, conflict, completion, capacity eviction, reset | No |
 | Multipart fragment declarations | `AIVDMAssembler` admission policy | Declared total on the incoming sentence | None before admission | Not applicable | Optional `max_fragments_per_group`; current service wiring uses `None` | Not applicable | Rejected as `LIMIT_EXCEEDED` before group state is touched | No |
-| Multipart TAG `s`, `c`, and `g` context | The active `forward_loop` | Exact assembler `AssemblyKey` | No independent clock | Follows the owning assembler generation | No independent capacity; current assembler group capacity is unbounded | Metadata on an exact duplicate may refine context without refreshing assembly TTL | Assembler-reported conflict, expiry, or capacity removal; completion; reset keys if reset is invoked | No |
+| Multipart TAG `s`, `c`, and `g` context | `PythonDataPlaneProcessor` | Exact assembler `AssemblyKey` | No independent clock | Follows the owning assembler generation | No independent capacity; current assembler group capacity is unbounded | Metadata on an exact duplicate may refine context without refreshing assembly TTL | Assembler-reported conflict, expiry, or capacity removal; completion; reset keys if reset is invoked | No |
 | Handshake replay records | Module-wide `SecureState` | Station ID, transmitted timestamp, and signature; peer address is excluded | Local monotonic clock | 60 seconds | 100,000 records | No | Expiry, capacity eviction | No |
 | Secure sessions | Module-wide `SecureState` | Exact peer socket address | Local monotonic clock | 300 seconds since last valid activity | 100,000 sessions | Invalid or replayed traffic: no; valid keepalive, ping, or NMEA activity: yes | Expiry, least-recently-active capacity eviction, same-address replacement | No |
 | Data nonces | Per-session set owned through `SecureState` | Exact 12-byte nonce within one session | Local monotonic clock | 300 seconds | 100,000 per session | No | Expiry, capacity eviction, owning-session discard | No |
@@ -23,19 +23,25 @@ running Python service.
 
 `max_fragments_per_group`, `max_pending_groups`, and deduplication
 `max_entries` are Python constructor capabilities. They are not AISMixer YAML
-settings. The current service constructs the assembler and deduplicator with
-their `None` capacity defaults, so those retained-state dimensions are not
-capacity-bounded in normal runtime wiring. Secure-state capacities are hard
-production defaults, but the secure state is still process-local and
-non-durable.
+settings. The current service's `PythonDataPlaneProcessor` constructs its
+assembler and deduplicator with their `None` capacity defaults, so those
+retained-state dimensions are not capacity-bounded in normal runtime wiring.
+Secure-state capacities are hard production defaults, but the secure state is
+still process-local and non-durable.
 
 ## One Authoritative Owner
 
 Each state domain has one owner:
 
-- `Deduplicator` owns retained logical-message observations.
-- `AIVDMAssembler` owns fragment groups and their unique-progress time.
-- `forward_loop` owns multipart output metadata associated with those groups.
+- The long-lived `PythonDataPlaneProcessor` owns its process-local
+  `Deduplicator`, `AIVDMAssembler`, multipart TAG contexts, and processing
+  configuration.
+- Within that processor, `Deduplicator` is authoritative for retained
+  logical-message observations.
+- Within that processor, `AIVDMAssembler` is authoritative for fragment groups
+  and their unique-progress time.
+- `PythonDataPlaneProcessor` separately owns multipart output metadata
+  associated with those groups.
 - `SecureState` owns replay records, sessions, per-session nonces, and their
   statistics.
 - `RoutingState` owns the active routing snapshot and generation number.
@@ -43,7 +49,8 @@ Each state domain has one owner:
 Auxiliary queues and ordering indexes support expiry or deterministic eviction;
 they do not define a second state model. In particular, the assembler does not
 own output TAG `s`, `c`, or `g`. It reports discarded `AssemblyKey` values, and
-the forwarding layer consumes those keys to keep its metadata context aligned.
+`PythonDataPlaneProcessor` consumes those keys to keep its metadata context
+aligned.
 
 Campaign C did not add a second assembler lifecycle. Production
 `ParsedSentence` values enter through `feed_parsed_outcome()`, while the legacy
@@ -69,7 +76,7 @@ Ingress network policy is applied before secure-state clock observation or
 mutation. Every allowed UDPSEC packet uses one monotonic observation for its
 local lifecycle decisions.
 
-Routing snapshots and forwarding-owned TAG contexts have no independent clock.
+Routing snapshots and processor-owned TAG contexts have no independent clock.
 TAG context follows assembler lifecycle notifications.
 
 ## Duplicate Non-Refresh
@@ -90,7 +97,7 @@ The intended refresh cases are different:
 
 An exact multipart duplicate may still carry a lower valid TAG `c`, a new TAG
 `g` observation, or eligible TAG `s` metadata. That metadata can refine
-forwarding-owned context without refreshing the assembler lifetime.
+processor-owned context without refreshing the assembler lifetime.
 
 ## Expiry Before Live Eviction
 
@@ -121,11 +128,11 @@ Lifecycle accounting keeps removal reasons distinct:
 - nonce state distinguishes its own expiry or capacity eviction from discard
   with the owning session.
 
-Forwarding-owned TAG context has no separate statistics. It is removed because
+Processor-owned TAG context has no separate statistics. It is removed because
 its assembler generation was discarded, or consumed when that generation
-completes. The forwarding loop clears every assembler-reported discarded key
-before it observes metadata on the current arrival, preventing stale context
-from being attached to a fresh generation.
+completes. `PythonDataPlaneProcessor` clears every assembler-reported discarded
+key before it observes metadata on the current arrival, preventing stale
+context from being attached to a fresh generation.
 
 ## Immutable Statistics
 
@@ -158,13 +165,14 @@ Callers may supply `expected_generation`; a stale value rejects the operation
 without changing the current snapshot.
 
 After direct frames and valid legacy `IngressEvent` values cross the
-compatibility adapter, the forwarding loop captures one routing snapshot for
-each accepted `IngressFrame`. It matches `frame.source_id` once only when that
-table is active, and every accepted sentence from the frame uses the same
-result. An update during that frame affects the next accepted frame, not work
-already using the captured table. Older immutable snapshots remain safe for
-existing readers, but `RoutingState` owns only the current snapshot and does
-not maintain durable history.
+compatibility adapter, the processor stage captures one routing snapshot for
+each accepted `IngressFrame` and supplies the corresponding immutable
+`ProcessingSnapshot` to the processor. `PythonDataPlaneProcessor` matches
+`frame.source_id` once only when that table is active, and every accepted
+sentence from the frame uses the same result. An update during that frame
+affects the next accepted frame, not work already using the captured table.
+Older immutable snapshots remain safe for existing readers, but `RoutingState`
+owns only the current snapshot and does not maintain durable history.
 
 Routing state has no TTL, capacity eviction, or lifecycle-statistics object.
 Runtime changes are neither written back to static configuration nor shared
@@ -174,6 +182,9 @@ with another process.
 
 All state in the table is in memory:
 
+- one long-lived `PythonDataPlaneProcessor` owns its processing state for the
+  lifetime of the current runtime process; that state is not shared with
+  another process;
 - service restart loses deduplication history, pending assemblies, multipart
   metadata, secure replay/session/nonce state, and runtime routing changes;
 - independent processes do not share state;

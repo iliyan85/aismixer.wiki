@@ -9,13 +9,16 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 | AISMixer ingress | Implemented | Plain UDP and authenticated UDPSEC |
 | AISMixer egress | Implemented | UDP only |
 | Data representation | Implemented | Immutable `IngressFrame`, bytes-native scanning, parse-once `ParsedSentence`; Python assembly and output remain string-based |
+| Synchronous processor boundary | Implemented | `DataPlaneProcessor.process(frame, snapshot)` returns one complete ordered `tuple[ProcessorOutput, ...]`; `PythonDataPlaneProcessor` is the sole production/reference processor |
+| Runtime stages | Implemented | Single-process ingress fan-in, processor, and sequential egress stages with a completion barrier |
+| Runtime task supervision | Implemented | Process-local fail-fast supervision of essential UDP, UDPSEC, fan-in, processor, and egress tasks |
 | Logical routing | Implemented | Static configuration; named UDP targets |
 | Runtime routing control | Implemented, opt-in | POSIX Unix-domain socket only |
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
 | Assembly fragment/group limits | Python state-object options | Defaults and service wiring are `None`; not YAML settings |
 | Secure replay/session/nonce limits | Implemented hard bounds | Code defaults; process-local and not YAML tuning keys |
-| Coordinator/workers and IPC | Planned direction | Not implemented |
-| Native processor | Future possibility only | Not implemented or committed by the roadmap |
+| Coordinator/workers and IPC | Planned direction | No coordinator or dedicated ingress/egress worker processes, cross-process supervision, or IPC |
+| Native processor | Future possibility only | The Python-side processor contract exists; no native API, ABI, binding, or implementation exists |
 
 ## Data and processing
 
@@ -28,18 +31,21 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 - Blank multipart sequential IDs retain cross-transmission ambiguity within the live TTL window.
 - TAG `g` part and total fields are not assembler identity and are not cross-validated against NMEA part and total.
 - Single-sentence `c:0` uses server time while multipart `c:0` is preserved; this compatibility difference is intentional.
-- Multipart and target sends are sequential, without transactional rollback after partial delivery.
+- Egress sends each complete processor-output batch sequentially in tuple order.
+  A send failure prevents later outputs in that batch, but there is no retry,
+  rollback, replay, or transactional delivery. Completed processor effects are
+  retained, and no later frame is processed after processor or egress failure.
 
 ## State and capacity
 
 All contract-relevant runtime state is in memory and process-local.
 
 - Deduplication entries are not durable or shared. The running service constructs `Deduplicator()` with `max_entries=None`, so that state has no capacity bound through the current service wiring.
-- Multipart assembly and forwarding-owned TAG context are not durable or shared. The running service constructs `AIVDMAssembler()` with `max_fragments_per_group=None` and `max_pending_groups=None`.
+- Multipart assembly and processor-owned TAG context are not durable or shared. The running service constructs `AIVDMAssembler()` with `max_fragments_per_group=None` and `max_pending_groups=None`.
 - Those three optional limits are constructor arguments for Python reference objects, not operator-configurable YAML keys.
 - UDPSEC handshake replay, session, and nonce records are hard-bounded, but they remain process-local and non-durable.
 - Secure cleanup is traffic-driven; there is no background cleanup timer.
-- Restart discards secure state, pending multipart groups, deduplication history, forwarding metadata context, and runtime routing changes.
+- Restart discards secure state, pending multipart groups, deduplication history, processor-owned multipart TAG context, and runtime routing changes.
 
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Security and State](Security-Model).
 
@@ -49,8 +55,16 @@ See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Secur
 - Runtime updates do not rewrite `config.yaml`.
 - There is no automatic configuration watch or safe reload.
 - Runtime routing cannot create or remove ingress listeners or egress adapters.
+- Current ingress fan-in, processor, and egress stages are asyncio tasks in one
+  service process, not worker processes.
+- Their fail-fast supervisor cancels and awaits siblings after an essential
+  task fails, returns unexpectedly, or is internally cancelled. External
+  cancellation remains cancellation.
+- This supervision supplies process-local termination and cleanup only. It
+  provides no automatic task restart, delivery retry, or durable recovery.
 - There is no multiprocessing coordinator.
 - There are no dedicated ingress or egress worker processes.
+- There is no cross-process supervision or worker restart/recovery policy.
 - There is no cross-process state sharing or IPC routing-snapshot distribution.
 - There is no retained runtime routing rollback history.
 - There is no distributed or peer-to-peer routing exchange.
@@ -76,6 +90,10 @@ applies to the next accepted frame, not the frame already in progress.
 - A dedicated AISMixer service account and explicit socket-group policy are not yet implemented.
 - The installed system service therefore uses the system manager's default account unless the operator overrides the unit.
 - `/run/aismixer` is temporary runtime-directory infrastructure, not persistent state.
+- The systemd unit may restart the whole service according to its unit policy;
+  that is separate from process-local asyncio task supervision.
+- Resource closer failures are not yet aggregated. A failing closer may mask
+  the primary runtime exception or prevent a later closer from running.
 - Debug output is not a tamper-resistant audit trail or a metrics system.
 - The project has not declared a formally supported stable release line; security fixes currently target `main`.
 
@@ -91,8 +109,10 @@ applies to the next accepted frame, not the frame already in progress.
 ## Native and performance non-claims
 
 - The current runtime is Python.
+- An explicit synchronous Python-side `DataPlaneProcessor` contract and the
+  sole production/reference `PythonDataPlaneProcessor` now exist.
 - No native processor exists.
-- No stable processor API or ABI, C or C++ API, or binding technology is defined.
+- No native API or ABI, C or C++ API, or binding technology is defined.
 - Campaign C established a representation boundary, not a benchmark,
   throughput, latency, memory, or other performance claim.
 - Scanning is bytes-native, but the Python assembler materializes and stores

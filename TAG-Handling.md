@@ -15,15 +15,15 @@ remains normative for exact compatibility cases.
 
 Campaign C changed the internal representation without changing the ownership
 or selection rules below. Each associated TAG block is parsed once into the
-sentence's immutable `ParsedSentence` metadata. Forwarding uses those parsed
-values instead of reparsing the frame for every accepted sentence.
+sentence's immutable `ParsedSentence` metadata. `PythonDataPlaneProcessor` uses
+those parsed values instead of reparsing the frame for every accepted sentence.
 
 The parsed representation keeps compatibility distinctions explicit:
 
 - an absent TAG `s` field is distinct from an explicitly empty `s:`;
 - exact TAG `c` text is retained separately from its optional integer timestamp
   candidate, so malformed `c:²` remains visible as text but has no integer
-  candidate and cannot terminate the forwarding consumer; and
+  candidate and cannot terminate the synchronous processor call; and
 - structural TAG `g` parsing is distinct from determining whether its group ID
   is a preservable candidate.
 
@@ -33,8 +33,9 @@ step, direct frames and legacy events use the same parse-once path.
 
 ## Ownership Boundary
 
-The assembler owns fragment groups. The active `forward_loop` separately owns
-three process-local multipart context dictionaries:
+The assembler owns fragment groups. The long-lived
+`PythonDataPlaneProcessor` separately owns three process-local multipart
+context dictionaries:
 
 | Context | Identity | Selection role | Independent clock or capacity |
 |---|---|---|---|
@@ -45,8 +46,8 @@ three process-local multipart context dictionaries:
 These dictionaries do not have independent TTL timers. Their lifetime follows
 the assembler generation.
 
-For every assembly outcome, the forwarding loop first removes `s`, `c`, and
-`g` context for every key in `discarded_keys`. Only then may the current
+For every assembly outcome, `PythonDataPlaneProcessor` first removes `s`, `c`,
+and `g` context for every key in `discarded_keys`. Only then may the current
 arrival establish metadata for a fresh generation. This ordering prevents
 stale metadata from surviving:
 
@@ -59,9 +60,9 @@ Only the reported keys are cleared; unrelated live groups retain their context.
 Successful completion consumes all three contexts after processing, including
 a completion with no matching route or one suppressed by deduplication.
 
-The normal runtime does not reset its module-global assembler. If another
-caller invokes assembler `cleanup_expired()` or `reset()`, that caller is
-responsible for applying the returned keys to any metadata context it owns.
+The normal runtime does not reset the assembler owned by its processor. If
+another caller invokes assembler `cleanup_expired()` or `reset()`, that caller
+is responsible for applying the returned keys to any metadata context it owns.
 
 ## TAG `s`: Output Source Label
 

@@ -5,34 +5,45 @@ AISMixer is a Python service for receiving, normalizing, deduplicating, tagging,
 ## Architecture at a glance
 
 ```text
-AIS receiver or application
-        |
-UDP / UDPSEC / nmea_sproxy
-        |
-immutable IngressFrame
-        |
-representation-agnostic mixer queue
-        |
-frame compatibility boundary
-        |
-bytes-native scanning and parse-once metadata
-        |
-parsed multipart assembly
-        |
-TAG metadata, deduplication, and captured routing result
-        |
-named UDP egress targets
+plain UDP producers        UDPSEC producers
+         \                    /
+          \                  /
+        immutable IngressFrame objects
+                    |
+           ingress input queues
+                    |
+              ingress fan-in
+                    |
+           shared processor queue
+                    |
+             processor stage
+                    |
+       PythonDataPlaneProcessor
+                    |
+ complete ordered ProcessorOutput tuple
+                    |
+        private completion barrier
+                    |
+               egress stage
+                    |
+      broadcast or named UDP targets
 ```
 
 The built-in UDP and UDPSEC producers now enqueue immutable `IngressFrame`
-objects. Scanning is bytes-native, relevant fragment and TAG metadata is parsed
-once, and `feed_parsed_outcome()` is the production assembler path. The Python
-implementation remains the behavioural reference and still materializes
-sentence strings for assembly and output.
+objects. Ingress fan-in transports queue items unchanged. The processor stage
+coerces compatibility input, captures one immutable snapshot per accepted
+frame, and calls the synchronous processor once. Scanning is bytes-native,
+relevant fragment and TAG metadata is parsed once, and
+`feed_parsed_outcome()` is the production assembler path.
+
+`PythonDataPlaneProcessor` is the sole production processor and the normative
+Python reference implementation. It returns each frame's complete ordered
+output tuple before asynchronous egress begins; the Python assembler still
+materializes sentence strings for assembly and output.
 
 See the
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
-for the detailed Campaign C architecture.
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
+for the cumulative Campaign C and Campaign D architecture.
 
 The current data plane runs in one Python process. An optional POSIX
 Unix-domain control socket lets `aismixerctl` inspect, replace, or disable the
@@ -48,14 +59,29 @@ active routing snapshot without changing the startup configuration file.
 - Static routing plus opt-in runtime `routing.status`, `routing.replace`, and `routing.disable`.
 - UDP egress, ingress allow-lists, and optional outbound source-address binding.
 - `nmea_sproxy` relations from one local UDP or serial input to one UDPSEC or explicitly trusted plain UDP output.
+- A synchronous `DataPlaneProcessor` contract with immutable snapshot and output values.
+- Explicit ingress fan-in, processor, and egress runtime stages.
+- A completion barrier that prevents later-frame processor runahead while a non-empty batch is in egress.
+- Process-local fail-fast supervision of every essential ingress and runtime-stage task.
 
 ## Implemented and future boundary
 
-Python is both the current runtime and the normative behavioural reference. Observable processing semantics are documented and tested, but no native processor, native API, ABI, or binding exists.
+Python is both the current runtime and the normative behavioural reference.
+The stable Python-side processor contract is implemented, but no native
+processor, native API, ABI, or binding exists.
 
-Deduplication, multipart assembly, forwarding-owned metadata, secure replay/session/nonce state, and routing snapshots are process-local. Restart loses runtime routing changes and secure state; neither is durable or shared between processes.
+Deduplication, multipart assembly, processor-owned multipart metadata, secure
+replay/session/nonce state, and routing snapshots are process-local. Restart
+loses runtime routing changes and secure state; neither is durable or shared
+between processes.
 
-Coordinator and worker processes, IPC state distribution, configuration reload, persistent runtime routing, additional egress adapters, spoof or anomaly detection, and long-term AIS storage or analytics remain future work. See [Operational Boundaries](Known-Limitations), [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation), and [Roadmap](Roadmap).
+Coordinator and worker processes, cross-process supervision and recovery, IPC
+state distribution, native processing, configuration reload, persistent
+runtime routing, additional egress adapters, spoof or anomaly detection, and
+long-term AIS storage or analytics remain future work. See
+[Operational Boundaries](Known-Limitations),
+[Native-Ready Reference Foundation](Native-Ready-Reference-Foundation), and
+[Roadmap](Roadmap).
 
 ## Explore the Wiki
 
@@ -69,7 +95,7 @@ Coordinator and worker processes, IPC state distribution, configuration reload, 
 ### Architecture and processing
 
 - [Architecture Overview](Architecture)
-- [Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+- [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 - [Processing and Routing Model](Data-Plane)
 - [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)

@@ -85,7 +85,7 @@ cryptographic, replay, or session-lifecycle rules described elsewhere on this
 page and in [UDPSEC Security and State](Security-Model).
 
 See
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the shared post-ingress pipeline.
 
 ## Session And Recovery Defaults

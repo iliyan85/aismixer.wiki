@@ -11,8 +11,9 @@ assembler still materializes and stores exact extracted NMEA sentence strings,
 not decoded AIS payload objects, and is not a bytes-native assembler. These
 rules apply equally to `!AIVDM` and `!AIVDO`.
 
-The assembler is the authoritative owner of fragment groups. The forwarding
-loop separately owns multipart TAG context. The
+The assembler is the authoritative owner of fragment groups.
+`PythonDataPlaneProcessor` separately owns multipart TAG context associated
+with the assembler lifecycle. The
 [Behavioural Contract](Behavioural-Contract) remains normative for exact
 observable edge cases. Campaign A ordering, duplicate, conflict, and timeout
 semantics and Campaign B limits, expiry, reset, cleanup, and statistics remain
@@ -87,7 +88,7 @@ ordinal is present, the outcome is `PENDING`.
 
 The same full sentence at an occupied ordinal produces `DUPLICATE`. It is
 idempotent for assembly and does not refresh progress time. TAG metadata on
-that arrival may still refine forwarding-owned `s`, `c`, or `g` context.
+that arrival may still refine processor-owned `s`, `c`, or `g` context.
 
 ### Conflict
 
@@ -155,11 +156,11 @@ that call. It can include:
 - a conflicting generation;
 - a capacity victim.
 
-The forwarding loop owns three separate dictionaries for multipart TAG `s`,
-`c`, and `g`. It removes all context for every discarded key before observing
-metadata on the current arrival. This order prevents metadata from an expired,
-conflicting, or evicted generation from leaking into a fresh generation with
-the same key.
+`PythonDataPlaneProcessor` owns three separate dictionaries for multipart TAG
+`s`, `c`, and `g`, associated with the assembler lifecycle. It removes all
+context for every discarded key before observing metadata on the current
+arrival. This order prevents metadata from an expired, conflicting, or evicted
+generation from leaking into a fresh generation with the same key.
 
 Successful completion consumes its TAG context after processing, including
 when no route matches or deduplication suppresses all output. If another caller
@@ -200,10 +201,11 @@ prove a common physical origin.
 
 ## Routing Timing
 
-The forwarding path captures one immutable routing snapshot per accepted frame
-and matches `frame.source_id` once when a table is active. Every supported
-sentence parsed from that frame shares the same routing result. Invalid legacy
-events and unsupported queue items are ignored before this boundary.
+The processor stage captures one immutable routing snapshot per accepted frame.
+`PythonDataPlaneProcessor` matches `frame.source_id` once when a table is
+active. Every supported sentence parsed from that frame shares the same
+routing result. Invalid legacy events and unsupported queue items are ignored
+before snapshot acquisition.
 
 For a group completed across several frames, the frame carrying the completing
 fragment supplies the output routing snapshot and match. A replacement during

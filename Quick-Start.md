@@ -25,7 +25,7 @@ accepted IngressFrame (direct or adapted from a legacy IngressEvent)
 
 The Python assembler still materializes and stores sentence strings; Campaign C
 did not make assembly or output bytes-native. See
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the detailed representation boundaries.
 
 See the [Behavioural Contract](Behavioural-Contract) for exact processing semantics.

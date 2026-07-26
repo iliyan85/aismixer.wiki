@@ -1,65 +1,84 @@
-# Data Representation and Processing Boundary
+# Data Representation, Processor, and Runtime Boundary
 
-Campaign C changed how data is represented and transported through the
-AISMixer processing path without changing the established observable
-behaviour of routing, assembly, metadata ownership, deduplication, or
-forwarding.
+Campaign C made the ingress representation and parse-once boundary explicit.
+Campaign D built on that foundation with a synchronous processor contract,
+one production Python reference processor, explicit runtime stages, ordered
+batch completion, and process-local task supervision.
 
-The Python implementation remains the behavioural reference.
+The current AISMixer data plane remains entirely Python and process-local.
 
-## Scope
+## Cumulative scope
+
+### Campaign C: representation
 
 Campaign C established a stable internal representation boundary between
 ingress producers and the existing processing lifecycle. It made byte
 ownership, text provenance, scanner results, and parsed metadata explicit.
+It delivered:
 
-It did not introduce:
+- immutable frame representation;
+- explicit payload text mode;
+- bytes-native scanning;
+- immutable half-open spans;
+- parse-once fragment and TAG metadata; and
+- the parsed assembler production entry point.
 
-- native code or C/C++ bindings;
-- a processor API or ABI;
-- CMake or another native build system;
-- multiprocessing or a worker architecture; or
-- throughput, latency, memory, or other performance claims.
+### Campaign D: processor and runtime
+
+Campaign D established:
+
+- the synchronous `DataPlaneProcessor` contract;
+- `PythonDataPlaneProcessor` as the sole production and normative Python
+  reference processor;
+- explicit ingress fan-in, processor, and egress stages;
+- a complete ordered `tuple[ProcessorOutput, ...]` per accepted frame;
+- a private processor-to-egress completion barrier; and
+- process-local fail-fast supervision of essential runtime tasks.
+
+Neither campaign introduced native code, a native API or ABI, bindings,
+multiprocessing, coordinator or worker processes, IPC, or performance claims.
 
 The normative observable semantics remain in the
 [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).
-This page explains how the representation boundary implements those semantics.
+This page explains how the cumulative representation, processor, and runtime
+boundaries implement those semantics.
 
 ## Production pipeline
 
 ```text
-UDP / UDPSEC producer
-        |
-        v
-immutable IngressFrame
-        |
-        v
-representation-agnostic mixer queue
-        |
-        v
-direct frame or one legacy IngressEvent adapter
-        |
-        v
-one routing snapshot; source_id match when a table is active
-        |
-        v
-bytes-native scanner -> immutable half-open spans
-        |
-        v
-ParsedSentence -> parse-once fragment and TAG metadata
-        |
-        v
-feed_parsed_outcome()
-        |
-        v
-existing metadata lifecycle, deduplication, routing result, and forwarding
+plain UDP producers        UDPSEC producers
+         \                    /
+          \                  /
+        immutable IngressFrame objects
+                    |
+           ingress input queues
+                    |
+              ingress fan-in
+                    |
+           shared processor queue
+                    |
+             processor stage
+ compatibility coercion and snapshot acquisition
+                    |
+       PythonDataPlaneProcessor
+ bytes-native scanning, parse-once metadata, assembly,
+ processor-owned TAG context, routing, and deduplication
+                    |
+ complete ordered ProcessorOutput tuple
+                    |
+        private completion barrier
+                    |
+               egress stage
+                    |
+      broadcast or named UDP target sends
 ```
 
 The UDP and UDPSEC producers own normalization and frame construction.
-`mixer_loop()` only moves queue items; it does not convert, validate, route, or
-parse them. The forwarding consumer establishes one accepted-frame boundary,
-captures routing once, scans the payload, parses each match, and enters the
-existing assembler and forwarding lifecycle.
+Ingress fan-in moves queue items unchanged into one shared processor queue; it
+does not convert, validate, route, parse, assemble, deduplicate, or send them.
+The processor stage establishes the accepted-frame boundary, captures one
+processing snapshot, and invokes the processor once. The processor returns the
+complete ordered output tuple before egress begins.
 
 ## `IngressFrame`
 
@@ -146,7 +165,7 @@ items, including bare strings and bytes, are also ignored.
 A direct `IngressFrame` passes through coercion by object identity. After a
 direct frame is accepted or a compatibility event is adapted, both use the
 same routing, scanning, parsing, assembly, metadata, deduplication, and
-forwarding pipeline.
+processor-and-egress pipeline.
 
 ## Bytes-native scanning
 
@@ -190,7 +209,7 @@ whether its group ID is eligible for preservation.
 
 A digit-like malformed timestamp such as `c:²` remains visible as exact text,
 but has no integer timestamp candidate because Python cannot convert it with
-`int()`. It cannot terminate the forwarding consumer. Exact TAG edge cases
+`int()`. It cannot terminate the processor stage. Exact TAG edge cases
 remain in the [TAG Handling](TAG-Handling) page and the
 [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).
 
@@ -199,16 +218,17 @@ See
 
 ## Routing scope
 
-Each accepted direct or successfully adapted frame receives:
+The processor stage gives each accepted direct or successfully adapted frame:
 
 - one immutable routing snapshot; and
-- when that snapshot has an active table, one route match based on
-  `frame.source_id`.
+- one invocation of the configured `DataPlaneProcessor`.
 
-Every accepted sentence scanned from that frame reuses the same table and
-match. A frame with no accepted sentences still crosses this boundary. An
-invalid compatibility event or unsupported queue item stops before it and
-therefore receives no snapshot or match.
+When that snapshot has an active table, `PythonDataPlaneProcessor` performs one
+route match based on `frame.source_id`. Every accepted sentence scanned from
+that frame reuses the same table and match. A frame with no accepted sentences
+still crosses this boundary and returns an empty output tuple. An invalid
+compatibility event or unsupported queue item stops before it and therefore
+receives no snapshot, processor call, or match.
 
 A concurrent routing replacement affects a later accepted frame, not the frame
 already being processed. For multipart input spanning several frames, the
@@ -231,18 +251,140 @@ matched sentence span as text and stores pending and completed sentences as
 strings. It is not a bytes-native assembler. See
 [`assembler.py`](https://github.com/iliyan85/aismixer/blob/main/assembler.py).
 
+## Synchronous processor contract
+
+[`core/data_plane.py`](https://github.com/iliyan85/aismixer/blob/main/core/data_plane.py)
+defines the public Python-side processing boundary:
+
+```text
+ProcessingSnapshot
+RoutingDisposition
+ProcessorOutput
+DataPlaneProcessor.process(frame, snapshot)
+```
+
+`DataPlaneProcessor.process()` is synchronous. It receives one accepted
+`IngressFrame` and one immutable processing/routing snapshot, then returns one
+complete ordered `tuple[ProcessorOutput, ...]`. The contract owns no asyncio
+tasks and depends on no socket, queue, transport, forwarder,
+multiprocessing, IPC, native implementation, or binding.
+
+The acknowledgement future used by current orchestration is deliberately not
+part of this contract. It is a private process-local runtime mechanism for
+ordering processor and egress work.
+
+## Python reference processor and ownership
+
+[`core/python_data_plane.py`](https://github.com/iliyan85/aismixer/blob/main/core/python_data_plane.py)
+contains `PythonDataPlaneProcessor`. It is currently the sole production
+data-plane processor and the normative Python reference implementation. It is
+synchronous, process-local, and long-lived within one runtime process.
+
+The processor owns:
+
+- its `AIVDMAssembler`;
+- its `Deduplicator`;
+- multipart output TAG `s`, `c`, and `g` contexts associated with the
+  assembler lifecycle; and
+- parsing and processing configuration.
+
+The assembler owns multipart fragment groups. The processor's TAG contexts are
+separate state keyed by the exact `AssemblyKey`; assigning one role does not
+assign the other.
+
+The processor does not own ingress queues, asyncio tasks, network sockets,
+forwarders, mutable `RoutingState` replacement, coordinator or worker
+processes, multiprocessing, IPC, or native bindings. The processor stage owns
+snapshot acquisition and serialized processor invocation. The egress stage
+owns asynchronous dispatch, and `Forwarder` owns UDP destinations and
+transports.
+
+## Runtime stages and completion barrier
+
+The current runtime has one production path:
+
+```text
+ingress producers
+    -> ingress fan-in
+    -> processor stage
+    -> egress stage
+    -> Forwarder
+```
+
+Ingress fan-in owns one private reader per producer queue and transports items
+without processing them. The processor stage rejects unsupported items before
+snapshot acquisition, gives each accepted frame exactly one snapshot, and
+calls the processor exactly once.
+
+The processor finishes every synchronous effect for the frame and constructs
+the complete ordered output tuple before asynchronous egress starts. An empty
+tuple completes locally. A non-empty tuple crosses the private egress handoff,
+and the processor stage awaits the batch's completion future. It does not
+consume the next ingress item merely because egress removed the batch from its
+queue; it waits until the final output has been dispatched successfully.
+
+Egress sends `ProcessorOutput` values sequentially in tuple order. Broadcast
+output uses the existing broadcast send path, and targeted output uses named
+target sends. A failure stops later sends in that batch and prevents any later
+frame from being processed. Processor state and effects already completed
+before egress are not rolled back.
+
+This barrier is not transactional delivery, durable acknowledgement, retry,
+rollback, replay, or recovery.
+
+## Process-local runtime supervision
+
+One supervisor owns every essential top-level task: plain UDP producers,
+UDPSEC producers, ingress fan-in, the processor stage, and the egress stage.
+Tasks are created from lazy, role-named specifications. The first real failure
+is propagated. Unexpected normal return and unexpected internal cancellation
+become role-named runtime failures; external cancellation is re-raised as
+`CancelledError`.
+
+On exit, siblings are cancelled and awaited and all task outcomes are
+retrieved. Fan-in reader tasks cannot outlive fan-in, and empty fan-in remains
+idle until cancellation. If task creation fails partway through, already
+created tasks are cleaned and the rejected coroutine is closed. UDPSEC closes
+its owned socket after bind failure, runtime failure, or cancellation.
+
+This is single-process asyncio task supervision. It is not cross-process
+supervision, worker restart policy, automatic service restart logic, delivery
+retry, or durable recovery. A systemd unit may independently restart the
+whole service according to its policy; that operational behavior is outside
+the data-plane processor contract.
+
 ## Deduplication and output
 
-Campaign C did not change:
+### Preserved observable behaviour
+
+Campaign C left the established observable behaviour unchanged, and Campaign D
+preserved:
 
 - logical deduplication identity;
 - global versus per-target deduplication scope;
 - group-atomic multipart decisions;
-- outbound TAG format and ownership;
+- outbound TAG format;
 - CRLF output;
-- forwarder APIs;
-- metadata cleanup; or
+- metadata cleanup semantics; and
 - sequential, non-transactional delivery behaviour.
+
+Campaign D replaced processing/send interleaving with whole-frame synchronous
+processing before the first asynchronous send. It did not change the exact
+scanning, parsing, assembly, TAG, routing, or deduplication semantics described
+above.
+
+### Changed architectural ownership
+
+Campaign D changed the ownership boundaries:
+
+- `PythonDataPlaneProcessor` owns its assembler and deduplicator;
+- it owns processing configuration and multipart TAG `s`, `c`, and `g`
+  contexts;
+- the assembler remains authoritative for multipart fragment groups;
+- the egress stage owns asynchronous dispatch and interprets each
+  `RoutingDisposition`; and
+- `Forwarder` owns UDP destinations and transports, broadcast fan-out, and
+  targeted sends.
 
 The logical key remains:
 
@@ -251,21 +393,35 @@ The logical key remains:
   multipart group.
 
 Ingress TAG metadata is not part of either key. Output remains string-based
-NMEA/TAG data passed through the existing forwarder APIs.
+NMEA/TAG data in complete `ProcessorOutput` tuples passed to the egress stage.
 
-## Compatibility and deferred work
+## Implemented and future boundary
 
-| Implemented now | Deferred |
-|---|---|
-| Immutable ingress frames | Stable processor contract |
-| Bytes-native scanning | Differential processor conformance surface |
-| Immutable half-open spans | Native implementation or bindings |
-| Parse-once fragment and TAG metadata | Bytes-native assembler and output state |
-| Parsed assembler production path | Benchmarks and profiling |
-| Legacy `IngressEvent` compatibility adapter | Multiprocessing and process ownership |
-| Direct UDP and UDPSEC producer frames | Broader ingress and egress adapter architecture |
+### Implemented now
 
-These deferred items are design work, not implied functionality or a schedule.
+- Immutable `IngressFrame` values and the legacy `IngressEvent` compatibility
+  adapter.
+- Bytes-native scanning, immutable half-open spans, and parse-once metadata.
+- The parsed assembler production path.
+- The synchronous `DataPlaneProcessor` contract.
+- `PythonDataPlaneProcessor` as the sole production and normative Python
+  reference processor.
+- Explicit ingress fan-in, processor, and egress stages.
+- A complete ordered output tuple and process-local completion barrier.
+- Process-local fail-fast task supervision.
+
+### Still future
+
+- A native processor implementation.
+- A C or C++ API or ABI and any binding strategy.
+- Differential execution against a second native implementation.
+- Bytes-native assembler and output state.
+- Coordinator and dedicated ingress and egress worker processes.
+- Multiprocessing, IPC, and routing-snapshot distribution.
+- Cross-process supervision, worker restart, and recovery policy.
+- Benchmarks, profiling results, and native-performance claims.
+
+These future items are design work, not implied functionality or a schedule.
 See the [Roadmap](Roadmap).
 
 ## Campaign C closure
@@ -280,11 +436,29 @@ and its final full-suite baseline: 1,164 passed, 18 skipped, and 0 failed
 (1,182 collected). That historical count is not a promise that the suite will
 remain fixed.
 
+## Campaign D closure
+
+The Campaign D closure snapshot is dated 2026-07-26.
+
+- Closure source commit:
+  [`ceae5d44a9c5e1b97d5878497ef6432a31b2895c`](https://github.com/iliyan85/aismixer/commit/ceae5d44a9c5e1b97d5878497ef6432a31b2895c)
+  (`Document Campaign D closure`).
+- Audited implementation snapshot:
+  [`d35de4d84233b27e8541f0cc1b5c041ad464dbc2`](https://github.com/iliyan85/aismixer/commit/d35de4d84233b27e8541f0cc1b5c041ad464dbc2)
+  (`Supervise runtime task lifecycle`).
+- Full suite: `1248 passed`, `18 skipped`, `0 failed`
+  (`1266 collected`).
+
+These counts are historical Campaign D closure evidence, not a permanent
+promise about future suite size or results.
+
 Authoritative and implementation sources:
 
 - [README](https://github.com/iliyan85/aismixer/blob/main/README.md)
 - [Behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
 - [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md)
+- [`core/data_plane.py`](https://github.com/iliyan85/aismixer/blob/main/core/data_plane.py)
+- [`core/python_data_plane.py`](https://github.com/iliyan85/aismixer/blob/main/core/python_data_plane.py)
 - [`core/ingress_frame.py`](https://github.com/iliyan85/aismixer/blob/main/core/ingress_frame.py)
 - [`core/nmea_scanner.py`](https://github.com/iliyan85/aismixer/blob/main/core/nmea_scanner.py)
 - [`core/parsed_sentence.py`](https://github.com/iliyan85/aismixer/blob/main/core/parsed_sentence.py)

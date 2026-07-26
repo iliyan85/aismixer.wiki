@@ -17,7 +17,7 @@ Each configured UDP or UDPSEC listener can have an input-level `allow_from` ACL.
 Built-in UDP and UDPSEC inputs enqueue immutable `IngressFrame` objects. The
 two producers preserve their established text behavior explicitly rather than
 guessing text provenance from payload bytes. See
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the common processing path.
 
 ## Plain UDP Input

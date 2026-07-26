@@ -3,65 +3,69 @@
 This page follows one accepted `IngressFrame` through the current Python data
 plane. The [Architecture Overview](Architecture) describes component
 ownership, the
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
-explains Campaign C in detail, and the
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
+explains the cumulative Campaign C and Campaign D boundaries, and the
 [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
 is normative for exact observable edge cases.
 
 ## Frame sequence
 
 ```text
-queue retrieval
+ingress fan-in into the shared processor queue
     |
-direct IngressFrame or one legacy IngressEvent adapter
+compatibility coercion: direct IngressFrame or one legacy IngressEvent adapter
     |
-capture routing snapshot
+acquire exactly one immutable ProcessingSnapshot
     |
-match frame.source_id once when a table is active
+call DataPlaneProcessor.process(frame, snapshot) exactly once
     |
-scan frame bytes into immutable half-open spans
+PythonDataPlaneProcessor scans, parses, assembles, and deduplicates
     |
-parse fragment and associated TAG metadata once
-    |
-feed_parsed_outcome()
-    |
-resolve forwarding-owned multipart metadata
-    |
-deduplicate one logical message
-    |
-write outbound TAG metadata
-    |
-send to UDP destination(s)
+construct the complete ordered tuple[ProcessorOutput, ...]
+        /                         \
+empty tuple                   non-empty tuple
+completes locally                |
+                       private completion barrier
+                                |
+                    egress sends sequentially
+                         in tuple order
 ```
 
 ## Frame boundary
 
 Built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects, and
-`mixer_loop()` transports queue items unchanged. The forwarding core accepts a
-direct frame by object identity.
+ingress fan-in transports queue items unchanged from the producers' input
+queues into one shared processor queue. Fan-in performs no compatibility
+coercion, routing, scanning, parsing, assembly, deduplication, or sending.
+The processor stage accepts a direct frame by object identity.
 
 Legacy `IngressEvent` remains supported through one adapter when `raw_line` is
 a `str`, including a subclass. A non-string compatibility payload and any
-unsupported queue item are ignored before routing or scanning; later items
-continue normally. After adaptation there is only one processing pipeline.
+unsupported queue item are ignored before routing-snapshot acquisition or
+processor invocation; later items continue normally. After adaptation there is
+only one processing pipeline.
 
 An accepted frame can contain zero, one, or several supported AIS sentences.
 With routing enabled, even an empty frame or one containing no accepted
-sentence acquires its frame-level snapshot and match, then produces no output.
+sentence acquires its frame-level snapshot and match and receives one
+processor call, then returns an empty output tuple that completes locally.
 
 ## One routing decision per frame
 
-When `RoutingState` is supplied, the consumer captures one immutable snapshot
-for the accepted frame:
+When `RoutingState` is supplied, the processor stage captures one immutable
+snapshot for the accepted frame, adapts it to `ProcessingSnapshot`, and passes
+it to the processor:
 
-1. If the snapshot contains a table, it matches `frame.source_id` once.
+1. If the snapshot contains a table, `PythonDataPlaneProcessor` matches
+   `frame.source_id` once.
 2. All extracted sentences reuse the same matched target tuple.
 3. A concurrent `routing.replace` or `routing.disable` affects a later accepted
    frame.
 
 An invalid compatibility event or unsupported queue item acquires no snapshot.
-A missing routing state or snapshot with `table=None` uses legacy behavior and
-performs no route match.
+A missing routing state produces generation `0` with no table. That and a
+captured snapshot with `table=None` use legacy behavior and perform no route
+match.
 
 Routing identity is not emitted TAG metadata:
 
@@ -123,11 +127,57 @@ Multiple matching routes may name the same target. Target IDs are deduplicated a
 
 Two ingress sources routed to the same target share that target's deduplication scope. Source identity does not add a second scope dimension.
 
-## Output and failure boundary
+## Processor batch and egress boundary
 
-For a completed multipart group, AISMixer decides the output group ID once and emits fragments in ordinal order. The first output fragment receives primary TAG `c`, `s`, and `g`; continuation fragments receive the continuation TAG form containing `g`.
+For a completed multipart group, AISMixer decides the output group ID once and
+constructs fragment outputs in ordinal order. The first output fragment
+receives primary TAG `c`, `s`, and `g`; continuation fragments receive the
+continuation TAG form containing `g`.
 
-UDP destinations and multipart fragments are sent sequentially. Dedup admission and metadata consumption occur before delivery is known to have succeeded. There is no transactional rollback, replay, or partial-send recovery guarantee.
+`DataPlaneProcessor.process(frame, snapshot)` is synchronous. The sole
+production implementation, `PythonDataPlaneProcessor`, completes routing
+matching, scanning, parsing, assembly, multipart TAG-context observation and
+cleanup, deduplication, outbound TAG formatting, and construction of the
+entire ordered `ProcessorOutput` tuple before the first asynchronous send
+begins. Those processor effects are complete even if later dispatch fails.
+
+An empty tuple requires no egress handoff and completes locally. For a
+non-empty tuple, the processor stage places one private batch on the egress
+queue and awaits its completion future. Removing the batch from the queue is
+not completion: the processor stage does not consume the next ingress item
+until egress has successfully dispatched the batch's final output.
+
+The egress stage sends outputs sequentially in tuple order. Broadcast
+dispositions use the existing `Forwarder.send()` path; targeted dispositions
+use `Forwarder.send_to()` with the named target IDs. A send failure prevents
+every later output in that batch from being sent. It does not roll back
+processor state, deduplication admission, multipart metadata cleanup, already
+sent output, or later outputs that were already constructed synchronously.
+
+If the processor fails, no batch is handed to egress. If egress fails, the
+failure crosses the completion barrier. Either failure propagates through
+process-local supervision, and no later frame is processed. There is no retry,
+rollback, replay, transactional delivery, durable acknowledgement, or
+partial-send recovery guarantee.
+
+The completion future and batch envelope are private runtime mechanisms. They
+are not part of `DataPlaneProcessor`, `ProcessingSnapshot`, or
+`ProcessorOutput`, and they are not an ingress or network-delivery
+acknowledgement.
+
+## Process-local runtime supervision
+
+Plain UDP producers, UDPSEC producers, ingress fan-in, the processor stage, and
+the egress stage are essential tasks supervised together within the one Python
+process. Fan-in privately owns and supervises its per-input reader tasks.
+Failure or unexpected normal return ends the runtime after siblings are
+cancelled and awaited; unexpected internal cancellation is reported as a
+role-named runtime failure, while external cancellation remains
+`CancelledError`.
+
+This is single-process asyncio task supervision. It supplies fail-fast
+termination and cleanup, not cross-process supervision, worker restart,
+automatic service restart, retry, replay, or durable recovery.
 
 ## Related pages
 

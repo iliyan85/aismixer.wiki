@@ -21,7 +21,7 @@ The current suite covers:
 - production `feed_parsed_outcome()` assembly and compatibility with the
   legacy string `feed_outcome()` API;
 - multipart ordering, duplicates, conflicts, expiry, limits, capacity, reset, and statistics;
-- forwarding-owned TAG `s`, `c`, and `g` behavior;
+- processor-owned multipart TAG `s`, `c`, and `g` behavior;
 - global and target-scoped deduplication, limits, reset, and statistics;
 - UDPSEC cryptographic compatibility and secure replay/session/nonce lifecycle;
 - source and target identities;
@@ -30,6 +30,26 @@ The current suite covers:
 - endpoint ACLs and source binding;
 - AISMixer and `nmea_sproxy` lifecycle scripts; and
 - proxy serial input, UDP/UDPSEC output, liveness, and service layout.
+
+## Campaign D coverage
+
+Campaign D adds high-level coverage for:
+
+- the synchronous `DataPlaneProcessor` protocol and immutable
+  `ProcessingSnapshot`, `RoutingDisposition`, and `ProcessorOutput` values;
+- `PythonDataPlaneProcessor` parity with established parsing, assembly, TAG,
+  routing, and deduplication semantics;
+- stage orchestration, one processor call per accepted frame, complete ordered
+  output batches, and sequential egress;
+- the completion barrier, including empty local completion, non-empty batch
+  ordering, and prevention of later-frame processor runahead;
+- processor and egress failure behavior without rollback, retry, or replay;
+- fail-fast supervision across essential tasks, including real failure,
+  unexpected normal return, internal cancellation, external cancellation, and
+  partial task-creation failure;
+- fan-in reader ownership and cleanup, including empty fan-in behavior; and
+- UDPSEC owned-socket cleanup after bind failure, runtime failure, and
+  cancellation.
 
 ## Deterministic state testing
 
@@ -49,12 +69,13 @@ established lifecycle model: the scanner is bytes-native, while the Python
 assembler materializes and stores sentence strings and forwarding remains
 string-based.
 
-## Future differential-conformance inputs
+## Processor comparison and future differential execution
 
 Any future processing implementation should be compared with Python for
-observable outputs rather than private object layout. These tested observables
-are inputs to future conformance design, not a stable processor contract or
-formal differential-conformance surface:
+observable outputs rather than private object layout. The synchronous
+`DataPlaneProcessor` protocol and its immutable input, snapshot, and output
+values now provide the current Python-side comparison boundary. Tested
+observables include:
 
 - ordered NMEA sentences;
 - emitted TAG metadata;
@@ -65,10 +86,11 @@ formal differential-conformance surface:
 - explicit no-output cases; and
 - contract-relevant statistics.
 
-The Python implementation remains the behavioural reference. A stable
-processor contract, native implementation or bindings, benchmarks, and
-multiprocessing architecture remain deferred work rather than compatibility
-claims.
+`PythonDataPlaneProcessor` is the sole production processor and remains the
+behavioural reference. There is no second or native implementation, so
+differential native execution does not run today. A native API or ABI,
+bindings, benchmarks, and multiprocessing architecture remain deferred work
+rather than compatibility or performance claims.
 
 See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 

@@ -10,7 +10,7 @@
 ## Architecture and Processing
 
 - [Architecture Overview](Architecture)
-- [Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+- [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 - [Processing and Routing Model](Data-Plane)
 - [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
 - [Multipart NMEA Assembly](Multipart-NMEA-Assembly)

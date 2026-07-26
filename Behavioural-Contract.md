@@ -13,36 +13,51 @@ The contract covers observable behavior for:
 - ingress frame production and compatibility-event acceptance;
 - supported AIS NMEA extraction;
 - multipart assembly and lifecycle outcomes;
-- forwarding-owned TAG metadata;
+- processor-owned TAG metadata;
 - single and multipart deduplication;
 - secure replay, session, and nonce state;
-- routing snapshot timing; and
-- forwarding and cleanup boundaries.
+- routing snapshot timing;
+- the processor-to-egress boundary; and
+- process-local runtime supervision.
 
 It is not an AIS semantic decoder, storage or analytics specification, spoof-detection specification, native interface, or ABI.
 
 ## Processing pipeline
 
 ```text
-UDP / UDPSEC producer
+UDP / UDPSEC producers
     |
 immutable IngressFrame
     |
-representation-agnostic queue
+per-input queues
+    |
+ingress fan-in
+    |
+processor stage
     |
 direct frame / one legacy IngressEvent adapter
     |
-one routing snapshot and optional frame.source_id match
+one immutable ProcessingSnapshot
+    |
+PythonDataPlaneProcessor.process(frame, snapshot)
+    |
+optional frame.source_id match
     |
 bytes-native scan spans and ParsedSentence metadata
     |
 feed_parsed_outcome()
     |
-forwarding metadata selection
+processor-owned TAG metadata selection
     |
 global or target-scoped deduplication
     |
-outbound TAG construction and UDP forwarding
+complete ordered tuple of ProcessorOutput values
+    |
+private completion barrier
+    |
+egress stage
+    |
+sequential broadcast or named-target UDP sends
 ```
 
 ## Shared lifecycle invariant
@@ -58,11 +73,13 @@ See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) for the comparati
 ## Frame and scanning boundaries
 
 Built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects.
-`mixer_loop()` transports queue items unchanged. A direct frame crosses the
-compatibility boundary by object identity; a legacy `IngressEvent` is adapted
-once when `raw_line` satisfies `isinstance(raw_line, str)`. Invalid
-compatibility events and unsupported queue items are ignored before routing
-and scanning, and later queued items continue normally.
+Ingress fan-in transports queue items unchanged and performs no validation,
+routing, parsing, assembly, deduplication, or sending. In the processor stage,
+a direct frame crosses the compatibility boundary by object identity; a legacy
+`IngressEvent` is adapted once when `raw_line` satisfies
+`isinstance(raw_line, str)`. Invalid compatibility events and unsupported queue
+items are ignored before snapshot acquisition or processor invocation, and
+later queued items continue normally.
 
 The bytes-native scanner accepts supported VDM and VDO talker/family
 combinations in input order. It requires checksum-field syntax of `*` followed
@@ -104,15 +121,18 @@ points converge on the same lifecycle implementation and distinguish:
 
 Fragments may arrive fully out of order. Exact duplicates are idempotent and do not refresh group lifetime. Unique progress does refresh it. A conflict removes the live generation and does not seed a replacement from the conflicting arrival.
 
-`discarded_keys` reports expiry, conflict, and capacity removals in deterministic order. Completion consumes its own context separately; `cleanup_expired()` and `reset()` also return keys for external owners to consume. Together, these surfaces let forwarding metadata follow assembler lifecycle boundaries without reading assembler internals.
+`discarded_keys` reports expiry, conflict, and capacity removals in deterministic order. Completion consumes its own context separately; `cleanup_expired()` and `reset()` also return keys for external owners to consume. Together, these surfaces let processor-owned output metadata follow assembler lifecycle boundaries without reading assembler internals.
 
 Blank sequential IDs remain supported. Fragments from separate physical transmissions can therefore form a synthetic group when all other identity fields collide within one live window; completion is not proof of common physical origin.
 
 The Python assembler supports optional `max_fragments_per_group` and `max_pending_groups`. Current service wiring leaves both as `None`; they are not YAML configuration keys.
 
-## Forwarding-owned TAG metadata
+## Processor-owned TAG metadata
 
-The assembler owns fragment state. The forwarding loop separately owns multipart TAG `s`, `c`, and `g` context under the same `AssemblyKey`.
+The assembler owns multipart fragment groups. The long-lived
+`PythonDataPlaneProcessor` separately owns multipart output TAG `s`, `c`, and
+`g` context under the same `AssemblyKey`. These roles are deliberately
+separate.
 
 Every assembler-reported discarded key clears all three contexts before metadata on the current arrival is considered. Completion consumes them even when no route matches or deduplication suppresses all output.
 
@@ -152,10 +172,11 @@ See [UDPSEC Security and State](Security-Model) for verified limits, replacement
 
 ## Routing snapshot boundary
 
-When routing state is present, the consumer captures one immutable snapshot for
-each accepted direct or successfully adapted frame. If it contains a table,
-`frame.source_id` is matched once. All supported sentences from that frame use
-the same result.
+When routing state is present, the processor stage captures one immutable
+snapshot for each accepted direct or successfully adapted frame and converts it
+to the processor's immutable `ProcessingSnapshot`. If it contains a table,
+`frame.source_id` is matched once by the processor. All supported sentences
+from that frame use the same result.
 
 A concurrent replacement affects a later accepted frame. An invalid
 compatibility event or unsupported item acquires no snapshot. A missing table
@@ -174,17 +195,62 @@ Counters keep lifecycle reasons separate. These objects support regression and f
 
 Deduplication and assembly provide explicit reset behavior. Secure state has no public reset operation.
 
-## Delivery boundary
+## Processor and egress boundary
 
-Multipart fragments and target destinations are sent sequentially. Dedup admission and metadata cleanup are not rolled back after a send failure. The contract does not promise transactional delivery, replay, or recovery after partial output.
+For every accepted frame, the processor stage acquires one processing snapshot
+and calls `DataPlaneProcessor.process(frame, snapshot)` exactly once.
+`PythonDataPlaneProcessor` completes all synchronous parsing, assembly,
+multipart metadata, deduplication, TAG construction, and output construction
+before returning one complete ordered `tuple[ProcessorOutput, ...]`.
+
+An empty tuple completes locally. A non-empty tuple crosses a private
+process-local handoff to the egress stage. The processor stage waits on that
+batch's completion barrier and does not consume the next ingress item until
+egress has completed the batch. This private runtime acknowledgement is not
+part of the public processor contract and is not an ingress or delivery
+acknowledgement.
+
+Egress sends `ProcessorOutput` values sequentially in tuple order. Legacy
+output uses the existing broadcast path; routed output uses named target sends.
+If the processor call fails, no batch crosses to egress and no later frame is
+processed. A send failure prevents later outputs in the batch from being sent
+and likewise prevents processing of a later frame, but it does not roll back
+already completed processor effects or reconstruct the output tuple. There is
+no transactional delivery, retry, rollback, replay, or recovery guarantee
+after partial output.
+
+## Process-local runtime supervision
+
+One process-local supervisor owns every essential top-level task: plain UDP and
+UDPSEC producers, ingress fan-in, the processor stage, and the egress stage.
+Tasks are created lazily from role-named specifications; partial task-creation
+failure closes the rejected coroutine and cleans already-created tasks. Fan-in
+privately owns and supervises its per-input reader tasks, and an empty fan-in
+remains idle until cancellation. The first real task failure is propagated; an
+unexpected normal return or internal task cancellation becomes a role-named
+runtime failure. External cancellation cancels and awaits all owned tasks,
+resolves pending completion state, and is re-raised as `CancelledError`.
+Sibling tasks are cancelled and awaited, and their outcomes are retrieved
+before termination propagates. UDPSEC closes its owned socket after bind
+failure, runtime failure, or cancellation.
+
+This is single-process asyncio task supervision. It does not define
+coordinator or worker processes, cross-process supervision, IPC, automatic
+service restart, delivery retry, or durable recovery. A systemd unit may
+independently restart the whole service according to its unit policy; that
+policy is outside both task supervision and the data-plane processor contract.
 
 ## Native conformance
 
 Python remains the implemented and normative reference. Campaign C made the
 ingress frame, byte-span scanner, parsed metadata, and assembler entry boundary
-explicit. A future implementation can be compared through ordered sentences,
-TAG metadata, routing targets, dedup decisions, lifecycle outcomes and
-discarded keys, explicit no-output cases, and contract-relevant statistics.
+explicit. Campaign D added the synchronous `DataPlaneProcessor` contract,
+`PythonDataPlaneProcessor` as the sole production and reference processor, and
+the explicit fan-in, processor, completion-barrier, and egress runtime
+boundary. A future implementation can be compared through ordered processor
+outputs, TAG metadata, routing targets, dedup decisions, lifecycle outcomes
+and discarded keys, explicit no-output cases, and contract-relevant
+statistics.
 
 No native processor, C or C++ API, ABI, binding technology, or performance claim is defined. See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
@@ -196,6 +262,11 @@ outcomes, and immutable statistics explicit. Campaign C introduced immutable
 ingress frames, bytes-native scanning, immutable spans, parse-once fragment and
 TAG metadata, and the parsed assembler production path while preserving the
 established lifecycle and output behavior.
+
+Campaign D then established the synchronous processor contract, the sole
+Python reference processor, complete ordered output batches, the
+processor-to-egress completion barrier, explicit runtime stages, and
+process-local fail-fast supervision.
 
 No campaign changes the rule that current production code and the canonical
 contract are the source of truth.

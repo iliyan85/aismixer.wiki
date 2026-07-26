@@ -34,18 +34,18 @@ its `raw_line` satisfies `isinstance(raw_line, str)`. Invalid compatibility
 events and unsupported queue-item types are ignored before any routing snapshot
 or match.
 
-When routing state is present, the forwarding consumer captures one immutable
-routing snapshot for each accepted frame before sentence extraction. If that
-snapshot contains an active table, it matches `frame.source_id` exactly once.
-Every accepted `!AIVDM` and `!AIVDO` sentence extracted from the frame uses the
-same snapshot and match result; routing is not decided separately for each
-sentence.
+When routing state is present, the processor stage captures one immutable
+routing snapshot for each accepted frame before processor invocation. If that
+snapshot contains an active table, `PythonDataPlaneProcessor` matches
+`frame.source_id` exactly once. Every accepted `!AIVDM` and `!AIVDO` sentence
+extracted from the frame uses the same snapshot and match result; routing is
+not decided separately for each sentence.
 
 A concurrent routing replacement affects the next accepted frame to reach this
 boundary, not a frame already being processed. Absent routing state, or a
 disabled snapshot with no table, selects legacy broadcast mode and global
 deduplication. See the [Behavioural Contract](Behavioural-Contract) and
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary)
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the exact compatibility and snapshot boundaries.
 
 ## Canonical Identities

@@ -7,30 +7,34 @@ Coordinator, ingress-worker, and egress-worker processes, IPC state distribution
 ## Runtime map
 
 ```text
-plain UDP listener                 UDPSEC listener
-        |                                |
-normalization                  authentication/decryption
-        +---------------+----------------+
+plain UDP producers              UDPSEC producers
+        |                               |
+ normalization                 authentication/decryption
+        |                               |
+        +---- immutable IngressFrame ---+
                         |
-              immutable IngressFrame
+              ingress input queues
                         |
-          representation-neutral queue
+                  ingress fan-in
                         |
- direct frame / legacy IngressEvent adapter
+             shared processor queue
                         |
-       one routing snapshot / optional source match
+                 processor stage
+       compatibility coercion and snapshot acquisition
                         |
- bytes-native scanner and parse-once parser
+             PythonDataPlaneProcessor
+ bytes-native scan, parsing, assembly, TAG context,
+       deduplication, routing, and TAG construction
                         |
-          parsed multipart assembler path
+        complete ordered ProcessorOutput tuple
                         |
-       forwarding-owned TAG s / c / g context
+             private completion barrier
                         |
-          global or target-scoped deduplication
+                   egress stage
                         |
-               outbound TAG construction
+          broadcast or named UDP target sends
                         |
-                 UDP forwarders
+                    Forwarder
 
 aismixerctl -> Unix socket -> control protocol -> RoutingState
 ```
@@ -39,9 +43,11 @@ aismixerctl -> Unix socket -> control protocol -> RoutingState
 
 | Component | Responsibility |
 |---|---|
-| `aismixer.py` | Loads configuration, starts ingress and forwarding tasks, transports queue items unchanged, owns the frame-processing loop, and starts the optional control service. |
+| `aismixer.py` | Loads startup configuration; creates runtime queues; wires ingress fan-in, processor, and egress stages; supervises essential process-local tasks; and starts the optional routing-control service. |
 | `nmea_sproxy` | Station-side process that maps one local UDP or serial input to one configured UDPSEC or explicit plain UDP output. |
 | `aismixerctl.py` | CLI client for the local routing-control socket. It sends control requests; it does not compile or install routes itself. |
+| `core/data_plane.py` | Defines the immutable `ProcessingSnapshot`, `RoutingDisposition`, and `ProcessorOutput` values and the synchronous `DataPlaneProcessor.process(frame, snapshot)` protocol. |
+| `core/python_data_plane.py` | Implements `PythonDataPlaneProcessor`, the sole production data-plane processor and normative Python reference implementation. |
 | `core/ingress_frame.py` | Defines immutable ingress frames, explicit payload text modes, producer helpers, and the legacy compatibility adapter. |
 | `core/nmea_scanner.py` | Scans frame bytes and returns immutable half-open sentence and TAG spans. |
 | `core/parsed_sentence.py` | Parses fragment and relevant TAG metadata once while retaining the originating frame and spans. |
@@ -58,7 +64,7 @@ aismixerctl -> Unix socket -> control protocol -> RoutingState
 
 ## Data plane
 
-### 1. Produce and transport a frame
+### 1. Produce and fan in a frame
 
 The built-in plain UDP and UDPSEC adapters create immutable `IngressFrame`
 objects. A frame carries payload bytes, an internal routing `source_id`, an
@@ -67,8 +73,14 @@ assembler identity, ingress kind, and an explicit `PayloadTextMode`.
 
 Plain UDP preserves its historical UTF-8-ignore decode and Unicode `strip()`
 normalization before the normalized text is re-encoded. UDPSEC text is not
-stripped and uses surrogate-preserving conversion. `mixer_loop()` transports
-queue items unchanged without inspecting their representation.
+stripped and uses surrogate-preserving conversion. Each producer has a private
+input queue. Ingress fan-in transports queue items unchanged into the shared
+processor queue; it performs no compatibility coercion, parsing, routing,
+assembly, deduplication, or sending.
+
+Fan-in owns one private reader task per input queue. Those readers are
+supervised as part of fan-in and cannot outlive it. With no input queues,
+fan-in remains idle until cancellation.
 
 Plain UDP and UDPSEC do not use identical identities:
 
@@ -80,26 +92,26 @@ Plain UDP and UDPSEC do not use identical identities:
 
 Changing a source port can therefore create a new assembler identity even when routing identity is unchanged.
 
-### 2. Enforce the frame compatibility boundary
+### 2. Coerce input and capture one snapshot
 
-A direct `IngressFrame` is accepted by object identity. Legacy `IngressEvent`
-remains supported through one adapter when `raw_line` is a string, including a
-string subclass. A compatibility event with a non-string payload and any
-unsupported queue item are ignored before routing, extraction, assembly, or
-deduplication. The consumer continues with later items.
+The processor stage accepts a direct `IngressFrame` by object identity. Legacy
+`IngressEvent` remains supported through one adapter when `raw_line` is a
+string, including a string subclass. A compatibility event with a non-string
+payload and any unsupported queue item are ignored before routing-snapshot
+acquisition, processor invocation, extraction, assembly, or deduplication.
+The stage continues with later items.
 
-### 3. Capture routing once
-
-When a `RoutingState` is present, the loop captures one immutable snapshot for
-the accepted frame. If its table is active, `frame.source_id` is matched once.
-Every supported sentence extracted from that frame reuses the same table and
-match result.
+For every accepted frame, the processor stage captures exactly one immutable
+processing snapshot from the process-local `RoutingState` and invokes the
+configured `DataPlaneProcessor` exactly once. If the captured table is active,
+`PythonDataPlaneProcessor` matches `frame.source_id` once. Every supported
+sentence extracted from the frame reuses that result.
 
 No state object, or a snapshot whose table is `None`, selects legacy broadcast
 behavior. A concurrent control update affects a later accepted frame, not the
 frame already in progress.
 
-### 4. Scan, parse, and assemble
+### 3. Process synchronously
 
 The bytes-native scanner finds supported `!AIVDM` and `!AIVDO` sentences in
 input order and returns immutable half-open spans into the original frame
@@ -114,21 +126,78 @@ fragments enter a group keyed by assembler identity plus NMEA sequential ID,
 channel, and declared total. The Python assembler still materializes and stores
 sentence strings; it is not bytes-native.
 
-### 5. Resolve forwarding metadata
+`PythonDataPlaneProcessor` performs routing matching, scanning, parsing,
+assembly, multipart metadata handling, deduplication, and outbound TAG
+construction synchronously. It returns one complete ordered
+`tuple[ProcessorOutput, ...]` for the frame before asynchronous egress begins.
 
-The assembler owns fragment state, not output metadata. The forwarding loop owns multipart TAG `s`, `c`, and `g` contexts keyed by `AssemblyKey`. It consumes every key reported as discarded before observing metadata on the current arrival, preventing a new generation from inheriting stale context.
+### 4. Keep state ownership explicit
 
-### 6. Deduplicate and deliver
+The assembler owns multipart fragment groups. `PythonDataPlaneProcessor`
+separately owns its assembler, deduplicator, processing configuration, and
+multipart output TAG `s`, `c`, and `g` contexts keyed by `AssemblyKey`. It
+consumes every key reported as discarded before observing metadata on the
+current arrival, preventing a new generation from inheriting stale context.
+
+The processor does not own ingress queues, asyncio tasks, network sockets,
+forwarders, mutable routing-state replacement, coordinator or worker
+processes, IPC, or native bindings. The processor stage owns snapshot
+acquisition and invocation; the egress stage owns asynchronous dispatch;
+`Forwarder` owns UDP destinations and transports.
+
+### 5. Deduplicate and construct the batch
 
 A single message is deduplicated by its exact extracted sentence. A completed multipart message is decided once using its ordered tuple of exact sentences.
 
-- Legacy mode uses one global scope and sends accepted output to all configured UDP forwarders.
-- Routing mode uses one independent scope per matched `target_id` and sends only to named targets.
+`PythonDataPlaneProcessor` creates ordered, transport-independent
+`ProcessorOutput` values, not one output per destination. The egress stage
+interprets each output's `RoutingDisposition`:
 
-Multipart fragments are emitted sequentially. Delivery is not transactional; a later send failure does not roll back fragments already sent.
+- Legacy mode uses one global deduplication scope and marks each emitted
+  `ProcessorOutput` as `LEGACY_BROADCAST` with no target IDs. The egress stage
+  later calls `Forwarder.send()`, which performs broadcast fan-out.
+- Routing mode uses one independent deduplication scope per matched
+  `target_id`. Each emitted targeted `ProcessorOutput` carries the eligible
+  `target_ids`, and the egress stage later calls `Forwarder.send_to()`.
+
+An empty output tuple completes locally. A non-empty tuple crosses the private
+processor-to-egress handoff, and the processor stage waits on its completion
+barrier before consuming the next ingress item.
+
+### 6. Dispatch through egress
+
+The egress stage sends `ProcessorOutput` values sequentially in tuple order.
+Legacy broadcast uses the existing broadcast send path; routed output uses
+named-target sends. A send failure prevents later outputs in the batch from
+being sent. Already completed processor effects are not rolled back, and no
+later frame is processed after processor or egress failure.
+
+This boundary is neither transactional delivery nor a durable
+acknowledgement. It provides no retry, rollback, replay, or partial-send
+recovery guarantee.
+
+### 7. Supervise the process-local runtime
+
+One supervisor owns every essential top-level task: the plain UDP producers,
+UDPSEC producers, ingress fan-in, processor stage, and egress stage. The first
+real failure propagates; unexpected normal return or internal cancellation
+becomes a role-named runtime failure. External cancellation is re-raised as
+`CancelledError`. In all cases, siblings are cancelled and awaited and their
+outcomes are retrieved.
+
+Tasks are created from lazy, role-named specifications. Partial task-creation
+failure cleans already-created tasks and closes the rejected coroutine.
+UDPSEC closes its owned socket after bind failure, runtime failure, or
+cancellation.
+
+This is single-process asyncio task supervision. It does not provide
+cross-process supervision, worker restart policy, automatic service restart,
+delivery retry, or durable recovery. A systemd unit may independently restart
+the whole service according to its own policy; that is not part of the
+processor contract.
 
 See
-[Data Representation and Processing Boundary](Data-Representation-and-Processing-Boundary),
+[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary),
 [Processing and Routing Model](Data-Plane),
 [Multipart NMEA Assembly](Multipart-NMEA-Assembly),
 [TAG Handling](TAG-Handling), and [Deduplication](Deduplication).
@@ -172,7 +241,8 @@ See [Runtime Routing Control](Runtime-Routing-Control).
 ## Component boundaries
 
 - `nmea_sproxy` does not mix streams, fan out, route, deduplicate, assemble multipart messages, or rewrite TAG metadata.
-- The assembler does not own forwarding TAG `s`, `c`, or `g` context.
+- The assembler does not own output TAG `s`, `c`, or `g` context;
+  `PythonDataPlaneProcessor` does.
 - Routing `source_id` is internal and remains separate from emitted TAG `s`.
 - UDPSEC station identity is cryptographic transport identity; TAG metadata and plain UDP source IP are not.
 - Routing updates can select only named UDP targets already present in the running process.
