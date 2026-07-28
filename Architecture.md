@@ -9,7 +9,8 @@ Coordinator, ingress-worker, and egress-worker processes, IPC state distribution
 ```text
 plain UDP producers              UDPSEC producers
         |                               |
- normalization                 authentication/decryption
+ normalization             transcript authentication,
+                            ECDHE, confirmation, decryption
         |                               |
         +---- immutable IngressFrame ---+
                         |
@@ -60,16 +61,48 @@ aismixerctl -> Unix socket -> control protocol -> RoutingState
 | `core/routing_control_protocol.py` | Implements the versioned JSON request/response methods and errors. |
 | `core/routing_control_unix.py` | Provides POSIX Unix-domain NDJSON framing and socket lifecycle. |
 | `forwarder.py` | Owns UDP destinations, named `target_id` values, socket creation, broadcast, and targeted sends. |
-| `aismixer_secure.py` | Implements UDPSEC server-side authentication, session derivation, authenticated decryption, replay/session/nonce state, and secure ingress frames. |
+| `aismixer_secure.py` | Implements UDPSEC server-side transcript authentication, ephemeral ECDHE, directional key derivation, pending confirmation and promotion, authenticated decryption, bounded secure state, and secure ingress frames. |
+
+## UDPSEC establishment and state ownership
+
+`nmea_sproxy` is the station-side client and AISMixer secure ingress is the
+server-side endpoint:
+
+```text
+signed ClientHello with fresh client ephemeral P-256 key
+    -> authenticate transcript and admit handshake replay identity
+    -> derive independent C2S and S2C keys
+    -> install pending session; preserve any active same-address session
+    -> decrypt and strictly validate C2S sequence-zero ping
+    -> admit its nonce and atomically promote pending to active
+    -> replace the old active same-address session, if any
+    -> return encrypted S2C sequence-zero pong
+    -> client authenticates pong and marks the session established
+```
+
+A ServerHello creates pending state; it does not immediately replace active
+state. `SecureState` owns bounded handshake replay records, pending sessions,
+active sessions, and the private accepted-nonce state of each pending or active
+session. Pending and active sessions are both identified by the complete
+observed UDP peer socket address and own separate client-to-server and
+server-to-client AES-256-GCM contexts.
+
+Only fully validated secure NMEA data under an active session becomes an
+immutable `IngressFrame`. The frame then enters the same Campaign D ingress,
+processor, and ordered-egress boundary as any other accepted frame. See
+[Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for the exchange and
+[UDPSEC Security and State](Security-Model) for security scope.
 
 ## Data plane
 
 ### 1. Produce and fan in a frame
 
 The built-in plain UDP and UDPSEC adapters create immutable `IngressFrame`
-objects. A frame carries payload bytes, an internal routing `source_id`, an
-optional alias candidate for emitted TAG `s`, a remote IP where available, an
-assembler identity, ingress kind, and an explicit `PayloadTextMode`.
+objects. The UDPSEC adapter does so only after active-session authentication,
+decryption, replay checks, and secure-message validation. A frame carries
+payload bytes, an internal routing `source_id`, an optional alias candidate for
+emitted TAG `s`, a remote IP where available, an assembler identity, ingress
+kind, and an explicit `PayloadTextMode`.
 
 Plain UDP preserves its historical UTF-8-ignore decode and Unicode `strip()`
 normalization before the normalized text is re-encoded. UDPSEC text is not

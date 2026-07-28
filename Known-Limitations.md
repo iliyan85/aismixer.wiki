@@ -16,7 +16,7 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 | Runtime routing control | Implemented, opt-in | POSIX Unix-domain socket only |
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
 | Assembly fragment/group limits | Python state-object options | Defaults and service wiring are `None`; not YAML settings |
-| Secure replay/session/nonce limits | Implemented hard bounds | Code defaults; process-local and not YAML tuning keys |
+| Secure replay/pending/active/nonce limits | Implemented hard bounds | Separate code defaults; process-local and not YAML tuning keys |
 | Coordinator/workers and IPC | Planned direction | No coordinator or dedicated ingress/egress worker processes, cross-process supervision, or IPC |
 | Native processor | Future possibility only | The Python-side processor contract exists; no native API, ABI, binding, or implementation exists |
 
@@ -43,7 +43,9 @@ All contract-relevant runtime state is in memory and process-local.
 - Deduplication entries are not durable or shared. The running service constructs `Deduplicator()` with `max_entries=None`, so that state has no capacity bound through the current service wiring.
 - Multipart assembly and processor-owned TAG context are not durable or shared. The running service constructs `AIVDMAssembler()` with `max_fragments_per_group=None` and `max_pending_groups=None`.
 - Those three optional limits are constructor arguments for Python reference objects, not operator-configurable YAML keys.
-- UDPSEC handshake replay, session, and nonce records are hard-bounded, but they remain process-local and non-durable.
+- UDPSEC handshake replay records, pending sessions, active sessions, and each
+  session owner's private accepted-nonce records are hard-bounded, but remain
+  process-local and non-durable.
 - Secure cleanup is traffic-driven; there is no background cleanup timer.
 - Restart discards secure state, pending multipart groups, deduplication history, processor-owned multipart TAG context, and runtime routing changes.
 
@@ -101,10 +103,24 @@ applies to the next accepted frame, not the frame already in progress.
 
 - Plain UDP provides no cryptographic station authentication, confidentiality, integrity, or replay protection.
 - UDP source IP, configured aliases, routing `source_id`, and TAG metadata must not be treated as cryptographic identity.
-- UDPSEC authenticates configured transport peers and protects retained packets in transit; it does not prove the semantic or physical truth of AIS payloads.
+- UDPSEC authenticates configured transport peers and protects accepted packets
+  in transit; it does not prove the semantic or physical truth of AIS payloads
+  and does not detect AIS spoofing or anomalies.
 - UDPSEC replay protection is bounded by the configured-in-code retention TTL and capacity, not indefinite history.
-- UDP remains lossy even when UDPSEC is used.
+- UDP remains lossy even when UDPSEC is used; delivery, ordering, and
+  retransmission are not guaranteed.
 - A changed UDPSEC client source address or port requires a new handshake; session migration is not implemented.
+- Later compromise of a long-term identity key does not by itself reconstruct
+  completed session keys after old ephemeral private keys and raw shared
+  secrets are gone. This forward-secrecy scope does not protect a compromised
+  endpoint, material still resident in endpoint memory, or future sessions
+  while an identity key is actively compromised.
+- UDPSEC does not conceal peer IP addresses, packet timing, packet lengths, or
+  the cleartext station ID in ClientHello.
+- `NOSESSION` is an unauthenticated reconnect hint. It is not evidence of peer
+  identity or session state.
+- Bounded state does not provide complete denial-of-service resistance.
+- UDPSEC has no certificate system, PKI revocation, or algorithm agility.
 
 ## Native and performance non-claims
 

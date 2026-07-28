@@ -6,7 +6,7 @@ This page organizes the current direction for Wiki readers. The maintained sourc
 
 The current Python service implements:
 
-- plain UDP and authenticated UDPSEC ingress;
+- plain UDP and authenticated ephemeral P-256 ECDHE UDPSEC ingress;
 - supported `!AIVDM` and `!AIVDO` extraction;
 - out-of-order multipart assembly;
 - NMEA TAG `s`, `c`, and `g` handling;
@@ -18,8 +18,12 @@ The current Python service implements:
 - static routing plus opt-in runtime status, replace, and disable operations;
 - a versioned JSON protocol, POSIX Unix-domain transport, and `aismixerctl`;
 - endpoint allow-lists and optional outbound source-address binding;
-- explicit process-local lifecycle semantics for deduplication, assembly, processor-owned multipart TAG context, and secure state;
-- hard-bounded UDPSEC replay/session/nonce state; and
+- explicit process-local lifecycle semantics for deduplication, assembly,
+  processor-owned multipart TAG context, and secure state;
+- independent C2S/S2C UDPSEC traffic keys with encrypted sequence-zero
+  pending-session confirmation;
+- hard-bounded UDPSEC handshake replay, pending-session, active-session, and
+  private per-session nonce state; and
 - repository-managed systemd and lifecycle-script support.
 
 Campaign C completed the current data-representation foundation:

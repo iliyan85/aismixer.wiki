@@ -23,13 +23,44 @@ The current suite covers:
 - multipart ordering, duplicates, conflicts, expiry, limits, capacity, reset, and statistics;
 - processor-owned multipart TAG `s`, `c`, and `g` behavior;
 - global and target-scoped deduplication, limits, reset, and statistics;
-- UDPSEC cryptographic compatibility and secure replay/session/nonce lifecycle;
+- authenticated ephemeral P-256 ECDHE transcripts, strict wire validation,
+  directional key derivation, pending confirmation, rekeying, and bounded
+  replay/pending/active/private-nonce lifecycle;
 - source and target identities;
 - logical routing, immutable snapshots, and generations;
 - routing-control service, protocol, Unix transport, client, and `aismixerctl`;
 - endpoint ACLs and source binding;
 - AISMixer and `nmea_sproxy` lifecycle scripts; and
 - proxy serial input, UDP/UDPSEC output, liveness, and service layout.
+
+## Authenticated ECDHE validation baseline
+
+The completed 2026-07-28 validation associated with main merge
+[`0c8c01b1`](https://github.com/iliyan85/aismixer/commit/0c8c01b1bbbcc5783364744753fc3aca044a85c5)
+recorded:
+
+- full suite: `1797 passed, 18 skipped`;
+- focused confirmation regression: `40 passed, 249 deselected`.
+
+The broader engineering validation covered:
+
+- real IPv4 UDP loopback and native IPv6 `::1`;
+- same-address rekey with fresh directional keys and rejection of the old C2S
+  and S2C keys after promotion;
+- loss of ServerHello, the confirmation ping, and the final confirmation pong,
+  including fresh-handshake recovery;
+- peer-address and source-port isolation plus pending/active state selection;
+- the installed `/opt/nmea_sproxy` module layout imported under a
+  `python -I -B` test harness;
+- malformed and adversarial ClientHello and DATA corpora, with listener
+  exception containment and recovery to later valid traffic;
+- controlled forward-secrecy evidence and static audit that runtime ECDH uses
+  ephemeral rather than long-term identity keys; and
+- inspection that pending and active state retain directional cipher contexts
+  and private nonce state, not ephemeral private keys or raw shared secrets.
+
+These results are dated engineering evidence for the merged implementation,
+not a permanent suite-size promise or formal cryptographic verification.
 
 ## Campaign D coverage
 

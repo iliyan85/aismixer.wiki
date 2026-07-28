@@ -9,6 +9,9 @@
 | ingress | Input side of AISMixer; currently direct UDP and UDPSEC listeners. |
 | egress | Output side of AISMixer; currently UDP forwarders. |
 | UDPSEC | AISMixer authenticated encrypted UDP transport used between `nmea_sproxy` and AISMixer. |
+| ECDHE | Ephemeral Elliptic Curve Diffie-Hellman key agreement. UDPSEC creates fresh P-256 ephemeral keypairs for each handshake; long-term identity keys authenticate the transcript but do not derive the shared secret. |
+| C2S | Client-to-server direction. In UDPSEC, `nmea_sproxy` owns the directional AES-256-GCM key for encryption and AISMixer owns it for decryption. |
+| S2C | Server-to-client direction. In UDPSEC, AISMixer owns the directional AES-256-GCM key for encryption and `nmea_sproxy` owns it for decryption. |
 | `nmea_sproxy` | Station-side proxy that forwards one local UDP or serial input to one UDPSEC or explicit plain UDP output. |
 | `IngressFrame` | Immutable accepted-ingress representation containing a bytes payload, ingress and source identity, assembler key, TAG alias candidate, applicable peer data, and explicit payload text mode. Built-in UDP and UDPSEC producers enqueue frames directly. |
 | `IngressEvent` | Legacy compatibility input. A valid event with a string payload is adapted once to an `IngressFrame`; invalid compatibility events are ignored before routing. |
@@ -38,9 +41,12 @@
 | wall time | Calendar/protocol time used where an externally meaningful timestamp is required, such as UDPSEC handshake freshness or pong output. |
 | immutable statistics snapshot | Frozen point-in-time counters and sizes whose read performs no cleanup or clock observation. |
 | process-local | Owned by one running process; not automatically shared, persisted, or restored after restart. |
-| UDPSEC replay record | Bounded process-local record of a verified handshake identity used to reject a retained replay. |
-| secure session | UDPSEC state keyed by an exact peer socket address, containing authenticated station identity, cipher owner, activity times, and per-session nonces. |
-| data nonce | Exact 12-byte AES-GCM nonce whose replay identity is scoped to one owning secure session. |
+| UDPSEC replay record | Bounded process-local record keyed exactly by `build_handshake_replay_key(client_auth_digest, client_signature)` after ClientHello authentication. The peer address is not part of this identity. |
+| secure session | Address-bound UDPSEC state containing authenticated station identity, separate C2S and S2C AES-GCM owners, and a private nonce set. It is either pending or active. |
+| pending session | Candidate UDPSEC state installed when the server accepts ClientHello and produces ServerHello. It has a fixed creation-based lifetime and does not replace a same-address active session; strict sequence-zero confirmation is required for promotion. |
+| active session | Confirmed UDPSEC state created by promotion. It replaces the same-address active entry as one transition and is refreshed only by fully validated encrypted active traffic. |
+| sequence-zero confirmation | Encrypted C2S ping with exact integer sequence `0` that admits its nonce and promotes pending state; the server answers with an encrypted S2C sequence-zero pong. |
+| data nonce | Exact 12-byte AES-GCM nonce whose replay identity is scoped to one pending or active session. Each owner has a bounded private nonce set, and promotion transfers the pending set into active state. |
 
 Emitted TAG `s` and internal `source_id` are separate concepts. TAG `s` is output metadata. `source_id` is internal routing identity.
 

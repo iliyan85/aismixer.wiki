@@ -59,6 +59,49 @@ Installation enables `aismixer.service` but does not automatically start AISMixe
 
 only when configuration and keys should also be removed.
 
+## Secure Station Deployment
+
+UDPSEC is a coordinated endpoint deployment. The current AISMixer secure
+listener and current `nmea_sproxy` use authenticated ephemeral P-256 ECDHE and
+are intentionally not interoperable with the former handshake. There is no
+handshake compatibility selector or automatic downgrade. Update both endpoints
+from the same current source before expecting secure traffic to resume.
+
+For an existing installation:
+
+```bash
+# On the AISMixer host, from the repository root:
+sudo ./update.sh
+
+# On the station host, from the matching repository checkout:
+sudo ./nmea_sproxy/update.sh
+sudo systemctl restart nmea_sproxy
+```
+
+The AISMixer update script restarts AISMixer. The proxy update script installs
+the current shared UDPSEC modules but deliberately does not restart singleton
+or template instances; restart each deployed proxy instance after both sides
+are ready.
+
+Keep the existing out-of-band identity and trust setup:
+
+- AISMixer retains its server key under `/etc/aismixer/keys/` and authorized
+  station public keys in `/etc/aismixer/authorized_keys.yaml`.
+- Each station retains `station_private.pem` and `station_public.pem` under
+  `/etc/nmea_sproxy/keys/`, plus the trusted AISMixer public key as
+  `aismixer_public.pem`.
+- The `authorized_clients[].name` on AISMixer must match the proxy
+  `station_id`.
+
+No identity-key rotation is required by the handshake cutover. Long-term
+identity keys authenticate fresh ephemeral keys; they are not ECDHE
+key-agreement inputs. A valid ServerHello creates candidate key material, but
+does not by itself establish the client session. Establishment finishes only
+after the encrypted sequence-zero ping/pong confirmation.
+
+For configuration examples, first installation, and troubleshooting, see
+[Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy).
+
 ## Minimal Legacy Broadcast Config
 
 Without a top-level `routing:` section, AISMixer uses legacy broadcast mode: global deduplication and forwarding to every configured UDP forwarder.

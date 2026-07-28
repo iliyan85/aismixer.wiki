@@ -5,9 +5,9 @@ AISMixer is a Python service for receiving, normalizing, deduplicating, tagging,
 ## Architecture at a glance
 
 ```text
-plain UDP producers        UDPSEC producers
-         \                    /
-          \                  /
+plain UDP producers   authenticated UDPSEC producers
+         \                       /
+          \                     /
         immutable IngressFrame objects
                     |
            ingress input queues
@@ -36,6 +36,12 @@ frame, and calls the synchronous processor once. Scanning is bytes-native,
 relevant fragment and TAG metadata is parsed once, and
 `feed_parsed_outcome()` is the production assembler path.
 
+UDPSEC uses authenticated ephemeral P-256 ECDHE. Each exchange derives
+independent client-to-server and server-to-client AES-256-GCM keys, installs a
+pending server session, and promotes it only after encrypted sequence-zero
+confirmation. See [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for
+the protocol, deployment, and security boundaries.
+
 `PythonDataPlaneProcessor` is the sole production processor and the normative
 Python reference implementation. It returns each frame's complete ordered
 output tuple before asynchronous egress begins; the Python assembler still
@@ -51,7 +57,8 @@ active routing snapshot without changing the startup configuration file.
 
 ## Current capabilities
 
-- Plain UDP and authenticated UDPSEC ingress.
+- Plain UDP and authenticated ephemeral P-256 ECDHE UDPSEC ingress with
+  directional keys and confirmed pending-to-active promotion.
 - `!AIVDM` and `!AIVDO` extraction and out-of-order multipart assembly.
 - Controlled NMEA TAG `s`, `c`, and `g` handling.
 - Legacy global deduplication and broadcast forwarding.
@@ -70,10 +77,10 @@ Python is both the current runtime and the normative behavioural reference.
 The stable Python-side processor contract is implemented, but no native
 processor, native API, ABI, or binding exists.
 
-Deduplication, multipart assembly, processor-owned multipart metadata, secure
-replay/session/nonce state, and routing snapshots are process-local. Restart
-loses runtime routing changes and secure state; neither is durable or shared
-between processes.
+Deduplication, multipart assembly, processor-owned multipart metadata, UDPSEC
+replay/pending/active/private-nonce state, and routing snapshots are
+process-local. Restart loses runtime routing changes and secure state; neither
+is durable or shared between processes.
 
 Coordinator and worker processes, cross-process supervision and recovery, IPC
 state distribution, native processing, configuration reload, persistent
@@ -107,7 +114,7 @@ long-term AIS storage or analytics remain future work. See
 ### Security, status, and evolution
 
 - [UDPSEC Security and State](Security-Model)
-- [`nmea_sproxy` Operations](Secure-UDP-and-nmea-sproxy)
+- [Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy)
 - [Operational Boundaries](Known-Limitations)
 - [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation)
 - [Architecture Evolution](Architecture-Evolution)

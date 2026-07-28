@@ -15,7 +15,7 @@ The contract covers observable behavior for:
 - multipart assembly and lifecycle outcomes;
 - processor-owned TAG metadata;
 - single and multipart deduplication;
-- secure replay, session, and nonce state;
+- secure replay, pending-session, active-session, and per-owner nonce state;
 - routing snapshot timing;
 - the processor-to-egress boundary; and
 - process-local runtime supervision.
@@ -66,7 +66,10 @@ Unless an explicitly documented wall-clock protocol rule applies, process-local 
 
 > Live while `age < ttl` and expired when `age >= ttl`.
 
-Exact duplicates do not refresh dedup entries, multipart groups, handshake replay records, or data-nonce records. Unique multipart progress and valid secure-session activity are the relevant refresh cases.
+Exact duplicates do not refresh dedup entries, multipart groups, handshake
+replay records, or data-nonce records. Unique multipart progress and fully
+validated active secure traffic are the relevant refresh cases; pending-session
+lifetime is not refreshed.
 
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) for the comparative owner model.
 
@@ -161,12 +164,26 @@ See [Deduplication](Deduplication).
 `SecureState` is the process-local owner for:
 
 - verified handshake replay records;
+- pending secure sessions;
 - active secure sessions; and
-- accepted data nonces scoped to each session.
+- accepted data nonces privately scoped to each pending or active session.
 
 Network policy is checked before secure-state clocks, cryptography, cleanup, or mutation. Allowed packets use one monotonic observation for local lifecycle decisions. Wall time remains separate for handshake freshness, pong timestamps, and diagnostics.
 
-Replay and nonce duplicates do not refresh retention. Sessions are touched only by valid matching keepalive activity or fully validated secure ping/NMEA traffic. Secure state is hard-bounded, traffic-cleaned, non-durable, and lost at restart.
+An authenticated ClientHello and ServerHello install pending state with separate
+C2S and S2C AES-GCM owners; they do not replace a same-address active session.
+Promotion requires a pending-C2S DATA packet containing a strict sequence-zero
+confirmation ping for the authenticated station. Its nonce is admitted before
+promotion. Promotion transfers both directional owners and the pending nonce set
+to active state, replaces a same-address active session as one transition, and
+returns a sequence-zero pong under the promoted S2C owner.
+
+Replay and nonce duplicates do not refresh retention. Pending lifetime is fixed
+from creation and is not refreshed by traffic. Active sessions are touched only
+by promotion or fully validated encrypted active ping/NMEA traffic; liveness has
+no unencrypted control path. Secure replay, pending, active, and per-owner nonce
+state are independently hard-bounded, traffic-cleaned, non-durable, and lost at
+restart.
 
 See [UDPSEC Security and State](Security-Model) for verified limits, replacement rules, and trust boundaries.
 

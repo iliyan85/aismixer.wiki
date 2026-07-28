@@ -30,7 +30,9 @@ The examples in the main repository are inactive until copied or adapted by an o
 
 The Python reference state objects support constructor arguments named `max_entries`, `max_fragments_per_group`, and `max_pending_groups`. The current service constructs those objects with their `None` defaults and exposes no YAML keys for them.
 
-UDPSEC replay, session, and per-session nonce capacities are hard production defaults in `SecureState`; they are also not operator YAML tuning keys.
+UDPSEC handshake-replay, pending-session, active-session, and private
+per-session nonce capacities are hard production defaults in `SecureState`;
+they are also not operator YAML tuning keys.
 
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) before embedding these objects programmatically.
 
@@ -63,12 +65,17 @@ Omitted `allow_from` means no application ACL. `allow_from: []` denies all packe
 sec_inputs:
   - id: secure_listener_alias
     listen_ip: "::"
-    listen_port: 29999
+    listen_port: 19999
     allow_from:
       - 2001:db8:42::/64
 ```
 
 UDPSEC routing identity comes from the authenticated station ID, not from `sec_inputs[].id`.
+
+`sec_inputs` configures the listener and its network policy. It does not select
+a handshake variant or cryptographic algorithm. The current secure listener
+uses authenticated ephemeral P-256 ECDHE, directional C2S/S2C keys, and
+sequence-zero pending-session confirmation.
 
 ## Forwarders
 
@@ -158,5 +165,40 @@ Authorized station public keys are normally stored in:
 ```
 
 Station private keys belong on `nmea_sproxy` stations, not on AISMixer.
+
+Standard installed station paths are:
+
+```text
+/etc/nmea_sproxy/keys/station_private.pem
+/etc/nmea_sproxy/keys/station_public.pem
+/etc/nmea_sproxy/keys/aismixer_public.pem
+```
+
+`station_private.pem` is the station's long-term P-256 identity key.
+`aismixer_public.pem` is the station's out-of-band trust anchor for the
+AISMixer identity. The corresponding station public-key value is authorized on
+AISMixer under the same name as the proxy `station_id`:
+
+```yaml
+authorized_clients:
+  - name: boat_001
+    pubkey: <compressed-public-key-base64>
+```
+
+The authorized value must be canonical standard base64 for a valid 33-byte
+compressed P-256 point; malformed or non-canonical values fail startup.
+
+Long-term identity keys authenticate the exchange and do not participate in
+ECDHE shared-secret derivation. Valid existing PEM files, canonical compressed
+station public-key values, and trust configuration remain usable across the
+current handshake cutover.
+
+## UDPSEC Endpoint Compatibility
+
+Deploy the current AISMixer secure listener and current `nmea_sproxy` together.
+The former and current handshake formats are intentionally not interoperable,
+and there is no compatibility mode, negotiation switch, or automatic
+downgrade. Ordinary listener, proxy, identity-key, and trusted-key settings
+remain as documented; there is no new protocol-selection setting.
 
 See also the retained [Configuration Reference](Configuration-Reference) URL and [Operational Boundaries](Known-Limitations).

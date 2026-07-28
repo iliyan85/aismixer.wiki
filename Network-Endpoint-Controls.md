@@ -18,7 +18,7 @@ udp_inputs:
 sec_inputs:
   - id: secure_stations
     listen_ip: "::"
-    listen_port: 29999
+    listen_port: 19999
     allow_from:
       - 2001:db8:42::/64
       - 203.0.113.44
@@ -95,6 +95,19 @@ output:
 
 The same source-binding semantics apply: omitted lets the OS choose, the value must be a literal IP address, the source port is automatic, and hostname resolution is constrained to the selected family.
 
-In UDPSEC mode, AISMixer pins the session to the observed remote address and port. A changed source IP or source port requires a new handshake.
+In UDPSEC mode, AISMixer identifies both pending and active sessions by the
+complete UDP peer socket address observed by the server, including source IP
+and source port. A changed source IP or source port therefore requires a new
+handshake.
 
-Allow-lists and source binding are network policy, not cryptographic identity. See [UDPSEC Security and State](Security-Model) and [Operational Boundaries](Known-Limitations).
+Handshake replay has a different identity:
+
+```text
+build_handshake_replay_key(client_auth_digest, client_signature)
+```
+
+The peer network address is deliberately not part of that replay key.
+Allow-lists and source binding are network policy, not cryptographic identity.
+They complement UDPSEC authentication and operating-system firewall policy;
+they replace neither. See [UDPSEC Security and State](Security-Model) and
+[Operational Boundaries](Known-Limitations).

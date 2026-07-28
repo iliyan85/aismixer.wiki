@@ -1,6 +1,19 @@
 # Inputs and Outputs
 
-This page covers direct AISMixer adapters. Station-side `nmea_sproxy` serial input and trusted plain UDP output are documented on [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy).
+This page covers direct AISMixer adapters. Station-side `nmea_sproxy` input and
+output relations are documented on
+[Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy).
+
+```text
+one local UDP or serial input
+    -> one nmea_sproxy process
+    -> one configured UDPSEC or explicitly trusted plain UDP output
+```
+
+The main AISMixer process does not read serial ports directly. `nmea_sproxy`
+does not combine local inputs or fan one relation out to several destinations.
+Plain UDP output is a separate, explicit choice for a controlled LAN, VPN, or
+equivalent trusted boundary; it does not inherit UDPSEC protection.
 
 ## Direct Inputs
 
@@ -15,7 +28,10 @@ Direct processing accepts both `!AIVDM` and `!AIVDO` sentences from UDP and UDPS
 Each configured UDP or UDPSEC listener can have an input-level `allow_from` ACL. See [Network Endpoint Controls](Network-Endpoint-Controls).
 
 Built-in UDP and UDPSEC inputs enqueue immutable `IngressFrame` objects. The
-two producers preserve their established text behavior explicitly rather than
+UDPSEC path first authenticates the ephemeral ECDHE exchange, confirms and
+promotes pending state, then authenticates and decrypts secure DATA. Only a
+validated active-session NMEA message reaches frame construction. The two
+producers preserve their established text behavior explicitly rather than
 guessing text provenance from payload bytes. See
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the common processing path.
@@ -58,7 +74,7 @@ and re-encoding; it is not a zero-copy path.
 sec_inputs:
   - id: secure_listener_alias
     listen_ip: "::"
-    listen_port: 29999
+    listen_port: 19999
     allow_from:
       - 2001:db8:42::/64
       - 203.0.113.44
@@ -71,6 +87,11 @@ udpsec:<authenticated-station-id>
 ```
 
 `sec_inputs[].id` is listener or TAG-alias metadata. It does not replace the authenticated routing identity.
+
+The secure ingress endpoint uses the authenticated station identity and exact
+peer socket address retained by the active session. Long-term station and
+AISMixer P-256 identity keys authenticate fresh ephemeral keys; independent
+C2S and S2C keys protect DATA and encrypted control traffic.
 
 Accepted UDPSEC NMEA text is not stripped. The producer converts it with
 built-in `str.encode(..., errors="surrogatepass")`, records the explicit

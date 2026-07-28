@@ -104,6 +104,8 @@ Template instances read:
 `nmea_sproxy/install.sh`:
 
 - installs runtime files to `/opt/nmea_sproxy`;
+- installs the shared `core/network_policy.py`, `core/udpsec_crypto.py`, and
+  `core/udpsec_protocol.py` modules required by the installed proxy layout;
 - creates `/etc/nmea_sproxy`, `/etc/nmea_sproxy/instances`, and `/etc/nmea_sproxy/keys`;
 - preserves existing singleton config and keys;
 - generates or repairs station public key material without overwriting an existing private key;
@@ -111,16 +113,48 @@ Template instances read:
 - enables only the singleton service;
 - starts no services automatically.
 
-`nmea_sproxy/update.sh` refreshes runtime and unit files, leaves `/etc/nmea_sproxy` untouched, and does not restart singleton or template instances automatically.
+`nmea_sproxy/update.sh` refreshes runtime, shared UDPSEC modules, and unit
+files, leaves `/etc/nmea_sproxy` untouched, and does not restart singleton or
+template instances automatically.
 
 `nmea_sproxy/uninstall.sh` stops/disables services, removes runtime and unit files, and preserves `/etc/nmea_sproxy` by default. Use `--purge-config` to remove configuration and keys.
 
 The repository-managed proxy units likewise do not set `User=`, `Group=`, or `DynamicUser=`. A future non-root account would also need permission to open any configured serial device and read required key material.
 
+## Coordinated UDPSEC Cutover
+
+Authenticated ephemeral P-256 ECDHE UDPSEC is an atomic endpoint cutover. The
+former and current handshake implementations are intentionally not
+interoperable.
+Deploy or update both AISMixer and `nmea_sproxy` before expecting the secure
+relation to operate; a rolling interval with one old endpoint and one current
+endpoint has no compatibility path.
+
+AISMixer `update.sh` restarts the mixer after refreshing its installed runtime.
+`nmea_sproxy/update.sh` does not restart proxy services. A practical sequence
+is therefore:
+
+1. plan a secure-ingress interruption;
+2. deploy the matching current AISMixer and proxy runtime files;
+3. let the AISMixer update complete its restart;
+4. explicitly restart every affected `nmea_sproxy` singleton or template
+   instance; and
+5. verify a confirmed session and accepted secure data.
+
+Normal install and update operations preserve the existing long-term identity
+keys, trusted public keys, and `/etc` configuration. These files remain
+compatible with the current exchange. The runtime performs no automatic
+downgrade, old/new handshake negotiation, or conversion to plain UDP.
+
+If an operator must roll back, treat both endpoints as one compatibility unit
+and roll back their runtime code together. Plain UDP remains only a separately
+configured trusted-deployment choice, not a UDPSEC recovery mechanism.
+
 ## Operational boundaries
 
 - Neither installer creates durable processing state.
-- Runtime routing and UDPSEC secure state are lost at restart.
+- Runtime routing and UDPSEC replay, pending, active, and private nonce state
+  are lost at restart.
 - The control socket is opt-in, POSIX-only, and authorized by filesystem permissions.
 - Install/update do not make the optional deduplication or assembler capacities YAML-configurable.
 
