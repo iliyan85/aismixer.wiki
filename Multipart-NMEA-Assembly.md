@@ -109,8 +109,13 @@ sentence. Downstream processing retains the ordered fragment sentences:
 multipart completion
   -> one global or per-target deduplication decision
   -> outbound TAG rendering
-  -> sequential UDP egress
+  -> one exact immutable bytes payload per fragment
+  -> sequential numeric UDP egress through send_to_ids()
 ```
+
+Each completed fragment remains a separate `ProcessorOutput` in the ordered
+`OutputBatch`. The complete multipart group is never concatenated into one
+network payload.
 
 ## TTL and Cleanup
 
@@ -201,16 +206,22 @@ prove a common physical origin.
 
 ## Routing Timing
 
-The processor stage captures one immutable routing snapshot per accepted frame.
-`PythonDataPlaneProcessor` matches `frame.source_id` once when a table is
-active. Every supported sentence parsed from that frame shares the same
-routing result. Invalid legacy events and unsupported queue items are ignored
-before snapshot acquisition.
+The processor stage captures one immutable routing snapshot per accepted
+frame. When its table is active, orchestration calls
+`match_target_ids(frame.source_id)` once and constructs a target-only
+`ProcessingSnapshot` containing the routing generation, per-target
+deduplication mode, and ordered numeric egress IDs. When no table is active,
+the snapshot selects global deduplication and carries all numeric IDs from the
+`Forwarder` registry. `PythonDataPlaneProcessor` receives no routing table and
+performs no target-name matching. Every supported sentence parsed from the
+frame shares the same processing snapshot. Invalid legacy events and
+unsupported queue items are ignored before snapshot acquisition.
 
 For a group completed across several frames, the frame carrying the completing
-fragment supplies the output routing snapshot and match. A replacement during
-an earlier pending generation can therefore affect the later completing frame.
-A snapshot with table `None` uses legacy broadcast behavior.
+fragment supplies the target-only `ProcessingSnapshot` used for completed
+output. A replacement during an earlier pending generation can therefore
+affect the later completing frame. A routing-state snapshot with table `None`
+selects legacy global behavior.
 
 See also [Architecture](Architecture),
 [State, Lifecycle, and Limits](State-Lifecycle-and-Limits),

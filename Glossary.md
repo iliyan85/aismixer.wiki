@@ -21,17 +21,22 @@
 | `feed_parsed_outcome()` | Production assembler entry point for `ParsedSentence` fragment data. It shares the established lifecycle implementation with legacy string APIs. |
 | `feed_outcome()` | Supported legacy string assembler API. It remains a compatibility surface, not the production scanner/parser entry point. |
 | `source_id` | Internal opaque routing identity for an ingress source, such as `udp:roof_receiver` or `udpsec:rPiAIS002`. |
-| `target_id` | Internal opaque routing identity for a named egress target, such as `udp:aishub`. |
+| target name | Operator-facing opaque string for a named egress destination, such as `udp:aishub`. Configuration, control/status surfaces, and `RouteDefinition.to` remain string-facing. |
+| `EgressTargetId` | Dense zero-based integer assigned by one `Forwarder` to a configured destination. Numeric IDs include unnamed legacy destinations, are process-local, and are neither configuration values nor stable external identifiers. |
 | logical zone | Named set expression that resolves to source IDs for routing. It is not a map area or AIS payload filter. |
-| route | Ordered declaration from one logical zone to one or more target IDs. |
-| `RoutingTable` | Immutable compiled routing snapshot containing resolved zones and route declarations. |
+| route | Ordered declaration from one logical zone to one or more external target names. |
+| `RoutingTable` | Immutable routing table containing resolved zones and string-facing route declarations. An installed table also carries the complete compiled numeric target-only plan used by production matching. |
 | routing snapshot | One `RoutingState` view containing a generation number and either an active `RoutingTable` or disabled routing. |
+| `ProcessingSnapshot` | Immutable target-only processor view for one accepted frame: routing generation, deduplication mode, and ordered numeric egress target IDs. It contains no routing table, compiled program, transport, queue, future, or asyncio object. |
+| `DataPlaneProcessor` | Synchronous protocol that processes one accepted `IngressFrame` with one `ProcessingSnapshot` and returns one ordered `OutputBatch`. |
+| `ProcessorOutput` | One fully formatted emitted sentence as exact immutable bytes plus its explicit ordered numeric target IDs. An empty target tuple is valid. |
+| `OutputBatch` | Immutable ordered processor result containing `ProcessorOutput` values. An empty batch is valid and carries no completion future, transport, queue, or other runtime state. |
 | generation | Process-local integer incremented each time routing is replaced or disabled. |
-| legacy broadcast mode | Mode used when no routing table is active; accepted output is deduplicated globally and sent to all UDP forwarders. |
-| routing mode | Mode used when a routing table is active; output is matched by `source_id` and sent to selected named targets. |
-| data plane | Runtime path that accepts direct or adapted ingress frames, captures one routing decision per frame, scans bytes into parse-once sentence metadata, assembles NMEA strings, deduplicates output, writes TAG metadata, and forwards accepted sentences. |
+| legacy broadcast mode | Mode used when no routing table is active; accepted output is deduplicated globally and dispatched to every configured UDP destination through its numeric registry ID. |
+| routing mode | Mode used when a routing table is active; `source_id` selects numeric egress IDs from the plan compiled from operator-facing target names. |
+| data plane | Runtime path that accepts direct or adapted ingress frames, captures one numeric target-only processing view per frame, scans bytes into parse-once sentence metadata, assembles NMEA strings, deduplicates output, constructs exact output bytes, and dispatches them through numeric egress. |
 | control plane | Optional local Unix-domain routing-control path for status, replace, and disable operations. |
-| target-scoped deduplication | Routing-mode deduplication where each target ID has its own duplicate scope. |
+| target-scoped deduplication | Routing-mode deduplication where each process-local numeric `EgressTargetId` has its own duplicate scope; external target names are compiled before processing. |
 | `aismixerctl` | Installed and repository-available CLI client for the optional Unix-domain routing-control socket. |
 | `AssemblyKey` | Multipart identity tuple: assembler identity, sequential ID, channel, and declared total. The fragment ordinal and TAG `g` are not fields. |
 | assembler identity | Runtime multipart source identity. Current UDP and UDPSEC adapters use the observed peer IP and port; this is separate from routing `source_id`. |

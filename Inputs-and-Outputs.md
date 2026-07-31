@@ -114,7 +114,7 @@ forwarders:
     port: 19000
 ```
 
-Named forwarders create routing targets:
+Named forwarders create operator-facing routing target names:
 
 ```text
 udp:<forwarder-id>
@@ -122,12 +122,29 @@ udp:<forwarder-id>
 
 Unnamed forwarders are valid in legacy broadcast mode but cannot be route targets.
 
+Internally, `Forwarder` assigns every configured destination an immutable,
+dense zero-based numeric egress ID, including unnamed destinations. These
+numeric IDs are process-local implementation details; configuration, runtime
+control, status, and route definitions continue to use target-name strings.
+
 `forwarders[].source_ip` optionally binds the outbound UDP socket to a literal local IPv4 or IPv6 address. When omitted, the operating system selects the source address. The source port remains automatically selected.
 
 Only UDP egress is currently implemented.
 
-Processing and forwarding output remains string-based NMEA/TAG data through the
-existing forwarder APIs. Emitted lines retain the established CRLF line ending;
-Campaign C did not add an output protocol or a bytes-native output API.
+The Python assembler still materializes sentence strings, but
+`core.output_builder.build_output_bytes()` is the sole production output
+builder. It delegates TAG formatting to the canonical meta writer, appends
+exactly one CRLF, and performs exactly one UTF-8 encoding for each emitted NMEA
+sentence. Each `ProcessorOutput.message` is the resulting exact immutable
+`bytes` object.
+
+`DataPlaneProcessor.process()` returns an ordered `OutputBatch`. Multipart
+fragments remain separate `ProcessorOutput` payloads and are never
+concatenated into one network payload. Production egress dispatches outputs
+and each output's numeric targets sequentially through
+`Forwarder.send_to_ids()`. `Forwarder` receives bytes without encoding or
+normalizing them, and reuses the same bytes object for every selected
+destination. Named `send_to()` and broadcast `send()` remain compatibility
+APIs, not the production orchestration path.
 
 See [Architecture Overview](Architecture), [UDPSEC Security and State](Security-Model), and [Operational Boundaries](Known-Limitations) for identity, state, and adapter limits.

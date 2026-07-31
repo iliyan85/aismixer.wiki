@@ -5,7 +5,7 @@ is process-local and in memory; it is not persistent storage or long-term
 replay history.
 
 AISMixer applies the decision after any required multipart assembly and before
-outbound TAG rendering and UDP delivery. Both `!AIVDM` and `!AIVDO` use this
+outbound TAG rendering and UDP dispatch. Both `!AIVDM` and `!AIVDO` use this
 same path. The [Behavioural Contract](Behavioural-Contract) is normative for
 exact observable edge cases.
 
@@ -50,24 +50,35 @@ sentence span, and deduplication does not decode AIS payload semantics.
 
 When the active routing table is `None`, one global scope is used. An accepted
 logical message is recorded once and then broadcast to every configured
-forwarder. Unnamed forwarders remain valid in this mode.
+forwarder. Internally, the frame's target-only `ProcessingSnapshot` carries
+the `Forwarder` registry's ordered numeric IDs for all configured
+destinations, including unnamed forwarders.
+
+An empty forwarder registry does not skip global deduplication or output
+construction. An accepted message may produce a `ProcessorOutput` with an
+explicit empty target tuple; egress then dispatches no datagram.
 
 ### Routing Mode
 
-When a routing table is active, each matched `target_id` is a separate scope.
-For example, one logical message may be new for both `udp:aishub` and
-`udp:local_debug`.
+Operators and control clients continue to name targets with strings such as
+`udp:aishub` and `udp:local_debug`. Before a routing table is installed, those
+names are compiled to immutable, dense, process-local numeric egress target
+IDs. Each matched numeric ID is a separate deduplication scope.
 
 Overlapping routes to the same target do not produce another target occurrence.
 Ingress `source_id` is not an additional deduplication dimension: two ingress
-sources routed to the same `target_id` share that target's logical-message
+sources routed to the same external target name share its compiled numeric
 scope.
 
-The target set comes from the one routing decision captured for the accepted
-`IngressFrame`, whether it arrived directly or through the legacy
-`IngressEvent` adapter. When a routing table is active, that decision matches
-`frame.source_id` once; all accepted sentences from the frame share the result.
-Deduplication does not perform another route lookup.
+The processor stage captures one routing snapshot for the accepted
+`IngressFrame`, calls `match_target_ids(frame.source_id)` once when its table
+is active, and places the resulting ordered numeric tuple in
+`ProcessingSnapshot`. All accepted sentences from the frame share that tuple;
+`PythonDataPlaneProcessor` and `Deduplicator` perform no target-name lookup.
+
+When per-target routing matches no target, no global deduplication admission
+occurs, the output builder is not invoked, and the processor returns an empty
+`OutputBatch`.
 
 Scope independence is identity independence, not a separate capacity quota.
 If `max_entries` is configured in Python, the one cap is shared by:
@@ -128,12 +139,12 @@ These statistics are available on the Python state object for inspection and
 regression testing. They are not currently a metrics-export subsystem or an
 `aismixerctl` operation.
 
-## Delivery Boundary
+## Dispatch Boundary
 
-Deduplication admission precedes outbound TAG construction and UDP send. A
-later send failure does not roll back the entry, and multipart delivery is not
-transactional. Deduplication therefore describes processing identity, not
-proof that every downstream datagram was received.
+Deduplication admission precedes exact output-byte construction and UDP
+dispatch. A later dispatch failure does not roll back the entry, and multipart
+dispatch is not transactional. Deduplication therefore describes processing
+identity, not proof that every downstream datagram was received.
 
 `nmea_sproxy` does not deduplicate. One proxy process forwards extracted
 sentences from one local input to one configured output.

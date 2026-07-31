@@ -16,8 +16,9 @@ The contract covers observable behavior for:
 - processor-owned TAG metadata;
 - single and multipart deduplication;
 - secure replay, pending-session, active-session, and per-owner nonce state;
-- routing snapshot timing;
-- the processor-to-egress boundary; and
+- routing snapshot timing and compiled numeric target matching;
+- the processor-to-egress boundary;
+- immutable output bytes and ordered numeric dispatch; and
 - process-local runtime supervision.
 
 It is not an AIS semantic decoder, storage or analytics specification, spoof-detection specification, native interface, or ABI.
@@ -37,11 +38,13 @@ processor stage
     |
 direct frame / one legacy IngressEvent adapter
     |
-one immutable ProcessingSnapshot
+one immutable routing-state snapshot
+    |
+compiled match_target_ids(frame.source_id), when enabled
+    |
+one target-only ProcessingSnapshot
     |
 PythonDataPlaneProcessor.process(frame, snapshot)
-    |
-optional frame.source_id match
     |
 bytes-native scan spans and ParsedSentence metadata
     |
@@ -51,13 +54,15 @@ processor-owned TAG metadata selection
     |
 global or target-scoped deduplication
     |
-complete ordered tuple of ProcessorOutput values
+complete ordered OutputBatch
     |
-private completion barrier
+ProcessorOutput(message: bytes, numeric target_ids)
+    |
+private completion barrier for a non-empty batch
     |
 egress stage
     |
-sequential broadcast or named-target UDP sends
+sequential Forwarder.send_to_ids() dispatch
 ```
 
 ## Shared lifecycle invariant
@@ -152,7 +157,7 @@ A single message uses its exact extracted sentence as the logical key. A multipa
 The multipart tuple is decided once before any fragment is emitted:
 
 - legacy mode uses one global scope;
-- routing mode uses one independent scope per `target_id`; and
+- routing mode uses one independent scope per numeric `EgressTargetId`; and
 - ingress source identity does not add another scope for a target.
 
 The Python `Deduplicator` supports optional `max_entries`. Current service wiring uses `None`, so the running service does not impose that capacity through this object and YAML does not expose it.
@@ -189,15 +194,54 @@ See [UDPSEC Security and State](Security-Model) for verified limits, replacement
 
 ## Routing snapshot boundary
 
-When routing state is present, the processor stage captures one immutable
-snapshot for each accepted direct or successfully adapted frame and converts it
-to the processor's immutable `ProcessingSnapshot`. If it contains a table,
-`frame.source_id` is matched once by the processor. All supported sentences
-from that frame use the same result.
+Configuration, `RouteDefinition.to`, status, control responses, and CLI output
+remain string-facing. Internally, `Forwarder` assigns every configured
+destination a dense zero-based numeric `EgressTargetId`, including unnamed
+legacy destinations. These IDs are process-local positions, not stable
+configuration or control identifiers.
+
+Routing candidates resolve all names and compile a complete immutable numeric
+target-only plan before installation. A failed compilation leaves the active
+snapshot unchanged. Production calls `match_target_ids(frame.source_id)`
+without name lookup, preserving route and target declaration order and keeping
+only the first occurrence of a repeatedly matched target.
+
+For each accepted direct or successfully adapted frame, the processor stage
+captures one immutable routing-state snapshot and derives:
+
+```text
+ProcessingSnapshot(
+    routing_generation: int,
+    deduplication_mode: DeduplicationMode,
+    target_ids: tuple[EgressTargetId, ...],
+)
+```
+
+`ProcessingSnapshot` is a target-only processor view. It contains no
+`RoutingTable`, compiled route program, mapping, transport, queue, Future, or
+asyncio object. A missing or disabled table selects `GLOBAL` deduplication and
+all numeric forwarder IDs. An enabled table selects `PER_TARGET`
+deduplication and one numeric match. All supported sentences from that frame
+use the same resolved tuple.
 
 A concurrent replacement affects a later accepted frame. An invalid
-compatibility event or unsupported item acquires no snapshot. A missing table
-uses legacy broadcast and global deduplication.
+compatibility event or unsupported item acquires no snapshot. A valid frame
+with no accepted sentence still crosses snapshot acquisition and, when
+routing is enabled, matching before returning an empty `OutputBatch`.
+Routing generation is observational and does not reset processor or
+deduplication state.
+
+The two empty-target cases are distinct:
+
+- `GLOBAL + ()`: global deduplication and normal processor effects still run.
+  A unique message is formatted with an explicit empty target tuple, but no
+  datagram is dispatched.
+- `PER_TARGET + ()`: no target matched, so there is no global deduplication
+  admission, the output builder is not called, and no `ProcessorOutput` is
+  emitted. Assembly and multipart metadata cleanup still run normally.
+
+For the exact edge cases and state effects, use the canonical contract linked
+at the top of this page.
 
 ## Statistics and reset surfaces
 
@@ -218,23 +262,55 @@ For every accepted frame, the processor stage acquires one processing snapshot
 and calls `DataPlaneProcessor.process(frame, snapshot)` exactly once.
 `PythonDataPlaneProcessor` completes all synchronous parsing, assembly,
 multipart metadata, deduplication, TAG construction, and output construction
-before returning one complete ordered `tuple[ProcessorOutput, ...]`.
+before returning one complete ordered `OutputBatch`.
 
-An empty tuple completes locally. A non-empty tuple crosses a private
+The frozen public result values are:
+
+```text
+ProcessorOutput(
+    message: bytes,
+    target_ids: tuple[EgressTargetId, ...],
+)
+
+OutputBatch(
+    outputs: tuple[ProcessorOutput, ...],
+)
+```
+
+Each `ProcessorOutput` represents one fully formatted sentence. Its message is
+exact immutable bytes, and its targets are explicit ordered numeric IDs; an
+empty target tuple is valid. `OutputBatch` preserves output order, may be
+empty, and contains no completion Future, queue, transport, or runtime state.
+
+`core.output_builder.build_output_bytes()` is the sole production output
+builder. It delegates TAG formatting and checksum generation to the canonical
+string-facing meta writer, appends exactly one CRLF to the complete
+TAG-plus-NMEA sentence, and performs one UTF-8 encoding. Encoding is once per
+emitted sentence, including once for each multipart fragment; a multipart
+group is never concatenated into one payload.
+
+An empty `OutputBatch` completes locally. A non-empty batch crosses a private
 process-local handoff to the egress stage. The processor stage waits on that
 batch's completion barrier and does not consume the next ingress item until
-egress has completed the batch. This private runtime acknowledgement is not
-part of the public processor contract and is not an ingress or delivery
-acknowledgement.
+egress has dispatched its final output successfully. The barrier follows
+batch contents, so a formatted `GLOBAL` output with `target_ids=()` still
+crosses it.
 
-Egress sends `ProcessorOutput` values sequentially in tuple order. Legacy
-output uses the existing broadcast path; routed output uses named target sends.
+Egress processes outputs sequentially in stored order. Every production output
+uses `Forwarder.send_to_ids(output.target_ids, output.message)`, and the
+forwarder dispatches selected destinations sequentially. It performs no
+payload encoding or normalization and passes the same bytes object to each
+selected UDP transport. Debug decoding changes only a local display view.
+`Forwarder.send()` and named `Forwarder.send_to()` remain compatibility APIs,
+not production orchestration paths.
+
 If the processor call fails, no batch crosses to egress and no later frame is
-processed. A send failure prevents later outputs in the batch from being sent
-and likewise prevents processing of a later frame, but it does not roll back
-already completed processor effects or reconstruct the output tuple. There is
-no transactional delivery, retry, rollback, replay, or recovery guarantee
-after partial output.
+processed. A send failure prevents later dispatch in the batch and likewise
+prevents processing of a later frame, but it does not roll back already
+completed processor effects or reconstruct the `OutputBatch`. The private
+runtime completion signal is an ordering and failure barrier, not an ingress
+acknowledgement or network-delivery acknowledgement. There is no transactional
+delivery, retry, rollback, replay, or recovery guarantee after partial output.
 
 ## Process-local runtime supervision
 
@@ -257,19 +333,48 @@ service restart, delivery retry, or durable recovery. A systemd unit may
 independently restart the whole service according to its unit policy; that
 policy is outside both task supervision and the data-plane processor contract.
 
+## Campaign F and later architecture
+
+Campaign F is worker readiness, not worker-process implementation. The current
+processor already owns assembler, deduplication, and multipart metadata state
+per instance, and the current runtime already has explicit stages and one
+snapshot per accepted frame. Campaign F must prepare those contracts for later
+separation by defining:
+
+- an end-to-end bounded-queue and backpressure policy;
+- processor-instance lifecycle and reset semantics at a future worker
+  boundary;
+- routing-snapshot handoff semantics;
+- a stage and future-worker metrics interface; and
+- explicit terminology for future egress workers.
+
+Campaign F itself introduces no coordinator, ingress or egress worker
+processes, multiprocessing, IPC, cross-process supervision, native
+implementation, bindings, or ABI.
+
+A later process-architecture phase may introduce the coordinator, dedicated
+workers, IPC, routing-snapshot distribution, cross-process failure handling,
+and restart or recovery policy. A later native phase may implement a processor
+and bindings behind the established contracts. These are separate future
+tracks.
+
 ## Native conformance
 
-Python remains the implemented and normative reference. Campaign C made the
-ingress frame, byte-span scanner, parsed metadata, and assembler entry boundary
-explicit. Campaign D added the synchronous `DataPlaneProcessor` contract,
+Python remains the sole implemented production and behavioural reference.
+Campaign C made the ingress frame, byte-span scanner, parsed metadata, and
+assembler entry boundary explicit. Campaign D added the synchronous
+`DataPlaneProcessor` contract,
 `PythonDataPlaneProcessor` as the sole production and reference processor, and
 the explicit fan-in, processor, completion-barrier, and egress runtime
-boundary. A future implementation can be compared through ordered processor
-outputs, TAG metadata, routing targets, dedup decisions, lifecycle outcomes
-and discarded keys, explicit no-output cases, and contract-relevant
-statistics.
+boundary. Campaign E added the immutable numeric target registry and compiled
+matching, exact output bytes, `OutputBatch`, and unified numeric egress. A
+future implementation can be compared through ordered processor outputs, TAG
+metadata, routing targets, dedup decisions, lifecycle outcomes and discarded
+keys, explicit no-output cases, and contract-relevant statistics.
 
-No native processor, C or C++ API, ABI, binding technology, or performance claim is defined. See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
+No native processor, C or C++ API, ABI, binding technology, benchmark, or
+performance claim is defined. See
+[Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
 ## Architecture history
 
@@ -284,6 +389,12 @@ Campaign D then established the synchronous processor contract, the sole
 Python reference processor, complete ordered output batches, the
 processor-to-egress completion barrier, explicit runtime stages, and
 process-local fail-fast supervision.
+
+Campaign E established dense numeric egress identity, compiled numeric
+target-only production matching, exact immutable bytes in each
+`ProcessorOutput`, `OutputBatch` as the public ordered result, and unified
+production dispatch through `send_to_ids()`. It preserved the sequential
+ordering and completion barrier established earlier.
 
 No campaign changes the rule that current production code and the canonical
 contract are the source of truth.

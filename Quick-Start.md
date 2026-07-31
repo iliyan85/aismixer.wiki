@@ -16,15 +16,19 @@ Both repository and installed workflows process direct `!AIVDM` and `!AIVDO` inp
 
 ```text
 accepted IngressFrame (direct or adapted from a legacy IngressEvent)
-    -> one routing snapshot; match frame.source_id only when the table is active
+    -> one routing snapshot; match_target_ids(frame.source_id) only when active
+    -> one immutable target-only ProcessingSnapshot
     -> bytes-native scanning and ParsedSentence metadata
     -> multipart assembly through feed_parsed_outcome() and metadata selection
     -> deduplication
-    -> string-based forwarding
+    -> one ordered OutputBatch of exact immutable output bytes
+    -> sequential numeric UDP egress through send_to_ids()
 ```
 
-The Python assembler still materializes and stores sentence strings; Campaign C
-did not make assembly or output bytes-native. See
+The Python assembler still materializes and stores sentence strings, but each
+fully formatted emitted sentence is encoded once as exact immutable bytes.
+Operator configuration and control continue to use named string targets;
+dense numeric egress IDs remain process-local. See
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the detailed representation boundaries.
 

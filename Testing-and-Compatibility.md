@@ -16,8 +16,8 @@ The current suite covers:
   payload text modes, and recovery after rejected input;
 - bytes-native VDM/VDO scanning, immutable half-open spans, and
   `ParsedSentence` parse-once metadata;
-- one routing snapshot and, for an active table, one `frame.source_id` match
-  per accepted frame;
+- one routing snapshot and, for an active table, one numeric
+  `match_target_ids(frame.source_id)` result per accepted frame;
 - production `feed_parsed_outcome()` assembly and compatibility with the
   legacy string `feed_outcome()` API;
 - multipart ordering, duplicates, conflicts, expiry, limits, capacity, reset, and statistics;
@@ -27,7 +27,10 @@ The current suite covers:
   directional key derivation, pending confirmation, rekeying, and bounded
   replay/pending/active/private-nonce lifecycle;
 - source and target identities;
-- logical routing, immutable snapshots, and generations;
+- logical routing, immutable snapshots and generations, complete numeric
+  target-plan compilation, and target-only production matching;
+- exact immutable processor-output bytes, ordered `OutputBatch` results, and
+  unified production egress through `send_to_ids()`;
 - routing-control service, protocol, Unix transport, client, and `aismixerctl`;
 - endpoint ACLs and source binding;
 - AISMixer and `nmea_sproxy` lifecycle scripts; and
@@ -62,14 +65,19 @@ The broader engineering validation covered:
 These results are dated engineering evidence for the merged implementation,
 not a permanent suite-size promise or formal cryptographic verification.
 
-## Campaign D coverage
+## Processor and egress coverage
 
-Campaign D adds high-level coverage for:
+Current high-level coverage includes:
 
 - the synchronous `DataPlaneProcessor` protocol and immutable
-  `ProcessingSnapshot`, `RoutingDisposition`, and `ProcessorOutput` values;
+  `ProcessingSnapshot`, `ProcessorOutput`, and `OutputBatch` values;
 - `PythonDataPlaneProcessor` parity with established parsing, assembly, TAG,
   routing, and deduplication semantics;
+- immutable dense numeric target identity, compilation before routing-snapshot
+  installation, and absence of target-name lookup from the production hot
+  path;
+- one UTF-8 encoding per emitted sentence, exact CRLF-terminated bytes,
+  separate multipart fragment payloads, and bytes-preserving forwarding;
 - stage orchestration, one processor call per accepted frame, complete ordered
   output batches, and sequential egress;
 - the completion barrier, including empty local completion, non-empty batch
@@ -97,8 +105,9 @@ Their frozen statistics snapshots can be compared without advancing clocks or pe
 
 Campaign C changed the production representation path without replacing the
 established lifecycle model: the scanner is bytes-native, while the Python
-assembler materializes and stores sentence strings and forwarding remains
-string-based.
+assembler materializes and stores sentence strings. Campaign E made the
+processor-output boundary bytes-native without claiming a bytes-native
+assembler or end-to-end zero-copy processing.
 
 ## Processor comparison and future differential execution
 
@@ -108,9 +117,10 @@ observable outputs rather than private object layout. The synchronous
 values now provide the current Python-side comparison boundary. Tested
 observables include:
 
-- ordered NMEA sentences;
+- ordered exact NMEA/TAG byte payloads;
 - emitted TAG metadata;
-- selected routing targets;
+- selected process-local numeric egress targets, with external target-name
+  compilation tested separately;
 - deduplication decisions;
 - assembly and lifecycle outcomes;
 - deterministic discarded keys;

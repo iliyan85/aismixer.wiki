@@ -13,7 +13,10 @@ AISMixer began as a practical Python stream service centered on:
 - near-real-time deduplication; and
 - UDP forwarding.
 
-Logical `source_id` and `target_id` routing, immutable routing snapshots, and the optional local control plane were added later. Legacy broadcast behavior was retained for configurations without an active routing table.
+Logical source-ID and operator-facing named-target routing, immutable routing
+snapshots, and the optional local control plane were added later. Legacy
+broadcast behavior was retained for configurations without an active routing
+table.
 
 ## Campaign A: behavioural contract
 
@@ -81,10 +84,10 @@ Campaign A and B observable and lifecycle semantics:
 - production assembly enters through `feed_parsed_outcome()`, while the valid
   legacy string `feed_outcome()` API converges on the same lifecycle.
 
-The Python assembler still materializes and stores sentence strings, and
-output remains string-based. At the Campaign C closure point, the synchronous
+The Python assembler still materializes and stores sentence strings. At the
+Campaign C closure point, output was also string-based and the synchronous
 processor contract later delivered by Campaign D did not yet exist. Campaign C
-also added no native API or ABI, native code, end-to-end zero-copy processing,
+added no native API or ABI, native code, end-to-end zero-copy processing,
 benchmarks, or multiprocessing.
 
 ## Campaign D: processor and runtime boundary
@@ -94,11 +97,11 @@ explicit without changing the established observable semantics.
 
 ### D1 — Processor contract
 
-`core/data_plane.py` defines immutable `ProcessingSnapshot` and
-`ProcessorOutput` values, the `RoutingDisposition` enum, and the synchronous
-`DataPlaneProcessor.process(frame, snapshot)` protocol. One accepted
-`IngressFrame` and one immutable snapshot produce one complete ordered
-`tuple[ProcessorOutput, ...]`.
+Campaign D introduced immutable processing-snapshot and processor-output values
+and the synchronous `DataPlaneProcessor.process(frame, snapshot)` protocol.
+One accepted `IngressFrame` and one immutable snapshot produced one complete
+ordered processor result. Campaign E later refined the snapshot, target, byte,
+and public batch representations without changing the synchronous call.
 
 The contract owns no asyncio tasks, sockets, queues, transports, forwarders,
 multiprocessing, IPC, or native dependency. The completion acknowledgement
@@ -108,7 +111,7 @@ contract.
 ### D2 — Python reference processor
 
 `PythonDataPlaneProcessor` became the sole production data-plane processor and
-the normative Python reference implementation. Its long-lived, process-local
+the behavioural Python reference implementation. Its long-lived, process-local
 instance owns:
 
 - the assembler, which separately owns its multipart fragment groups;
@@ -121,14 +124,14 @@ routing-state replacement, processes, IPC, or native bindings.
 
 ### D3 — Explicit runtime stages
 
-The one production path is now:
+Campaign D established the stage sequence:
 
 ```text
 ingress producers
     -> ingress fan-in
     -> processor stage
     -> PythonDataPlaneProcessor
-    -> complete ordered ProcessorOutput tuple
+    -> complete ordered processor result
     -> private completion barrier
     -> egress stage
     -> UDP forwarders
@@ -140,10 +143,11 @@ calls the processor once per accepted frame. Empty output completes locally;
 a non-empty batch crosses the private egress handoff, and the processor stage
 does not consume the next frame until that batch completes.
 
-The egress stage sends outputs sequentially in tuple order. A send failure
-prevents later outputs in that batch and prevents later-frame processor
-runahead, but it does not roll back completed processor effects or already sent
-outputs. No later frame is processed after a processor or egress failure. The
+The egress stage dispatches outputs sequentially in result order. A dispatch
+failure prevents later outputs in that batch and prevents later-frame
+processor runahead, but it does not roll back completed processor effects or
+already dispatched outputs. No later frame is processed after a processor or
+egress failure. The
 barrier supplies ordering, not transactional delivery, retry, rollback, replay,
 or durable acknowledgement.
 
@@ -170,9 +174,32 @@ Campaign D was closed in the main repository by
 `ceae5d44a9c5e1b97d5878497ef6432a31b2895c` (`Document Campaign D closure`).
 The audited implementation snapshot was
 `d35de4d84233b27e8541f0cc1b5c041ad464dbc2`
-(`Supervise runtime task lifecycle`). Its historical full-suite result was
-`1248 passed, 18 skipped, 0 failed` from 1266 collected tests. These values are
-closure evidence, not a promise that future suite counts remain unchanged.
+(`Supervise runtime task lifecycle`). Exact historical validation remains in
+the source repository rather than being duplicated here.
+
+## Campaign E: numeric and byte egress foundation
+
+Campaign E completed the Python/native-ready data-plane foundation:
+
+- `Forwarder` assigns every configured destination an immutable dense,
+  zero-based numeric egress ID, including unnamed legacy destinations;
+- routing candidates resolve operator-facing target names and compile a
+  complete numeric target-only plan before installation;
+- each accepted frame receives a target-only `ProcessingSnapshot` containing
+  the routing generation, deduplication mode, and resolved numeric target IDs;
+- `DataPlaneProcessor.process()` returns an ordered `OutputBatch`;
+- every `ProcessorOutput` carries exact immutable bytes and explicit ordered
+  numeric target IDs; and
+- production egress dispatches outputs and their destinations sequentially
+  through `Forwarder.send_to_ids()`.
+
+The complete `OutputBatch` still exists before the first asynchronous dispatch,
+and the non-empty-batch completion barrier still prevents later-frame processor
+runahead. This is send ordering, not confirmed network delivery.
+
+Campaign E added no native implementation, API, ABI, binding, multiprocessing,
+IPC, coordinator, or worker-process architecture, and it made no performance
+claim.
 
 ## Architectural result
 
@@ -193,32 +220,44 @@ Is it durable or shared?
 
 This is the basis for the [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) model and the [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
-## Future direction
+## Campaign F and later architecture
 
-The maintained [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md) describes possible staged work without dates:
+The maintained [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md)
+describes staged work without dates.
 
-- a coordinator process plus dedicated ingress and egress worker processes;
-- cross-process supervision and worker restart/recovery policy;
-- IPC distribution of routing snapshots;
-- optional routing-state restoration or persistence research;
-- safe configuration reload or watch behavior;
-- rollback history and richer operational observability;
-- additional egress and control transports;
-- maritime security, spoof/anomaly, and feed-quality research.
+### Campaign F — Worker Readiness
 
-Already implemented within the current single process are explicit stage
-ownership, the synchronous processor contract, the processor-to-egress
-completion barrier, and fail-fast task supervision. Still future are a
-coordinator, ingress and egress worker processes, cross-process supervision,
-worker restart/recovery, IPC, and routing-snapshot distribution.
+Campaign F is the next architectural campaign:
 
-Separately, the behavioural contract and `DataPlaneProcessor` boundary supply
-the observable Python reference for possible future differential conformance.
-A native implementation, native API or ABI, bindings, bytes-native
-assembler/output state, differential native execution, and benchmarks remain
-deferred.
+- bounded queues and a defined backpressure policy;
+- explicit per-instance processor-state ownership;
+- lifecycle and reset semantics;
+- routing-snapshot handoff semantics; and
+- a metrics interface or boundary.
 
-These are directions, not implemented guarantees. In particular, there is no multiprocessing coordinator, IPC state sharing, persistent routing, automatic reload, spoof detector, or native processor today.
+It prepares the current single-process Python architecture for possible later
+separation. It does not introduce coordinator, ingress-worker, or egress-worker
+processes, multiprocessing, IPC, cross-process supervision, native bindings,
+or an ABI.
+
+### Later Process Architecture
+
+Only later process-architecture work may introduce a coordinator process,
+dedicated ingress and egress workers, cross-process supervision and failure
+handling, IPC, routing-snapshot distribution, and restart or recovery policy.
+None is implemented today.
+
+### Later Native Implementation
+
+The behavioural contract and `DataPlaneProcessor` boundary can support a later
+native processor and differential-conformance execution. No native processor,
+API, ABI, or binding has been selected or implemented, and no benchmark or
+performance claim exists until measured.
+
+Other future tracks include optional routing-state restoration, safe
+configuration reload, rollback history, richer operational visibility,
+additional egress and control transports, and maritime security or feed-quality
+research. These are directions, not implemented guarantees.
 
 ## Sources
 

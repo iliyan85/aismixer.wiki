@@ -7,7 +7,7 @@
 Python remains:
 
 - the implemented AISMixer runtime;
-- the normative behavioural reference;
+- the behavioural reference implementation;
 - the sole production data-plane processor implementation;
 - the owner of the current data-plane semantics; and
 - the basis for regression and future differential testing.
@@ -16,8 +16,10 @@ The cumulative progression is:
 
 - Campaign A — behavioural semantics;
 - Campaign B — explicit state and limits;
-- Campaign C — immutable and parse-once representation; and
-- Campaign D — a synchronous processor and explicit runtime boundary.
+- Campaign C — immutable and parse-once representation;
+- Campaign D — a synchronous processor and explicit runtime boundary; and
+- Campaign E — compiled numeric routing, exact output bytes, ordered
+  `OutputBatch` results, and unified numeric egress.
 
 Campaign C established immutable `IngressFrame` transport, explicit
 `PayloadTextMode`, bytes-native scanning into immutable half-open spans,
@@ -26,30 +28,41 @@ parse-once `ParsedSentence` metadata, and production entry through
 `DataPlaneProcessor` contract, `PythonDataPlaneProcessor` as its sole
 production and reference implementation, explicit ingress fan-in, processor,
 and egress stages, an ordered completion barrier, and process-local task
-supervision.
+supervision. Campaign E made the processor snapshot target-only, compiled
+operator-facing target names to dense numeric egress IDs, made `OutputBatch`
+the public ordered result, and unified production dispatch through
+`Forwarder.send_to_ids()`.
 
 That production entry shares one lifecycle implementation with the supported
 legacy string `feed_outcome()` API. The Python assembler still materializes
-and stores sentence strings, and each `ProcessorOutput.message` remains
-string-based. Together, the four campaigns reduce the behavior that future
-work would have to infer from incidental code structure.
+and stores sentence strings. Each emitted sentence now crosses the processor
+boundary as exact immutable bytes after one UTF-8 encoding. Together, the five
+campaigns reduce the behavior that future work would have to infer from
+incidental code structure.
 
 ## Implemented Python-side processor boundary
 
-`core/data_plane.py` defines immutable `ProcessingSnapshot` and
-`ProcessorOutput` values, `RoutingDisposition`, and the synchronous
-`DataPlaneProcessor.process(frame, snapshot)` protocol. One call accepts one
-immutable ingress frame and one immutable processing snapshot and returns one
-complete ordered `tuple[ProcessorOutput, ...]`.
+`core/data_plane.py` defines immutable `ProcessingSnapshot`,
+`ProcessorOutput`, and `OutputBatch` values, `DeduplicationMode`, and the
+synchronous `DataPlaneProcessor.process(frame, snapshot)` protocol. One call
+accepts one immutable ingress frame and one immutable target-only processing
+snapshot and returns one ordered `OutputBatch`.
+
+The snapshot contains only the routing generation, deduplication mode, and
+already resolved numeric target IDs. It contains no routing table, compiled
+routing program, queue, transport, or runtime object. Each `ProcessorOutput`
+contains the exact immutable bytes for one completely formatted sentence and
+its explicit ordered numeric target IDs; an empty target tuple is valid.
 
 The processor contract contains no asyncio task ownership and has no socket,
 queue, transport, forwarder, multiprocessing, IPC, native binding, or private
 completion acknowledgement. The runtime processor stage acquires the snapshot
 and invokes the processor; the egress stage asynchronously dispatches the
-returned tuple in order. A non-empty tuple crosses a private completion barrier,
-and the processor stage does not process the next ingress frame until that
-batch's egress dispatch succeeds; this barrier remains runtime orchestration,
-not part of the processor contract.
+returned batch in order through `Forwarder.send_to_ids()`. A non-empty
+`OutputBatch` crosses a private completion barrier, and the processor stage
+does not process the next ingress frame until that batch's egress dispatch
+succeeds; this barrier remains runtime orchestration, not part of the processor
+contract.
 
 `PythonDataPlaneProcessor` is synchronous and process-local. It owns the
 assembler, deduplicator, multipart TAG contexts, and processing configuration,
@@ -64,10 +77,10 @@ the primary Python-side call and result boundary:
 
 | Surface | Examples |
 |---|---|
-| Contract | One `IngressFrame` and `ProcessingSnapshot` to one complete ordered `ProcessorOutput` tuple |
-| Output | Ordered messages, routing dispositions, named targets, and outbound TAG metadata |
+| Contract | One `IngressFrame` and target-only `ProcessingSnapshot` to one ordered `OutputBatch` |
+| Output | Exact immutable sentence bytes, explicit numeric targets, order, and outbound TAG metadata |
 | Representation | Direct frames, valid legacy-event adaptation, scanner spans, and parsed metadata |
-| Routing | Selected named `target_id` values from the one snapshot and optional `frame.source_id` match for an accepted frame |
+| Routing | One compiled numeric target match per accepted frame, with the resolved IDs frozen into the snapshot |
 | Deduplication | Global or target-scoped accept/suppress decisions |
 | Assembly | Lifecycle status, ordered completion, and discarded keys |
 | Metadata | Selected TAG `s`, minimum valid multipart `c`, and preserved or generated `g` |
@@ -91,14 +104,24 @@ Campaign C: immutable and parse-once representation
         |
 Campaign D: synchronous processor and explicit runtime boundary
         |
-future second implementation and differential execution
+Campaign E: numeric routing, byte output, and unified egress
+        |
+Campaign F: worker readiness within the current process
+        |
+later process architecture and later native implementation
 ```
 
-The last stage is explicitly future. The stable Python-side processor contract
-does not itself define a native API, ABI, binding strategy, or implementation.
-The current
-[Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md) does not
-commit to a native processor.
+Campaign F covers bounded queues and backpressure, per-instance processor-state
+ownership, lifecycle and reset semantics, routing-snapshot handoff semantics,
+and a metrics boundary. It does not add actual worker or coordinator processes,
+multiprocessing, IPC, cross-process supervision, native bindings, or an ABI.
+
+Only later process-architecture work may introduce coordinator, ingress-worker,
+or egress-worker processes and their IPC, supervision, distribution, restart,
+and recovery policies. A separate later native track may place another
+processor behind the established contracts and add differential-conformance
+execution. The stable Python-side contract does not itself select or implement
+a native API, ABI, binding strategy, or processor.
 
 ## Current non-claims
 
@@ -107,9 +130,11 @@ commit to a native processor.
 - No C or C++ API has been selected.
 - No binding or foreign-function technology has been selected.
 - No differential native tests or differential native execution currently run.
-- The assembler and `ProcessorOutput.message` are not bytes-native.
+- The Python assembler still materializes and stores sentence strings even
+  though `ProcessorOutput.message` is exact immutable bytes.
 - End-to-end zero-copy processing is not claimed.
-- No benchmark, throughput, latency, memory, or other performance result follows from Campaign C or D.
+- No benchmark, throughput, latency, memory, or other performance result
+  follows from Campaign C, D, or E.
 - No multiprocessing coordinator or worker-process architecture is implemented.
 - No IPC or cross-process routing-snapshot distribution is implemented.
 - No compatibility promise extends beyond the documented and tested behavioural surface.
@@ -125,8 +150,8 @@ Explicit boundaries allow implementation work to be incremental:
 - Immutable statistics provide point-in-time state observations without mutating the system under test.
 - Any future process separation would require separately specified ownership,
   cross-process supervision, restart/recovery, routing-snapshot distribution,
-  and IPC boundaries. Campaign D introduced only single-process asyncio task
-  supervision.
+  and IPC boundaries. Campaign F prepares worker-facing boundaries but does not
+  implement that separation.
 
 The preparation is therefore an architectural option, not a feature claim.
 

@@ -11,7 +11,7 @@ The current Python service implements:
 - out-of-order multipart assembly;
 - NMEA TAG `s`, `c`, and `g` handling;
 - legacy global deduplication and broadcast forwarding;
-- logical `source_id` and named UDP `target_id` routing;
+- logical source-ID and operator-facing named UDP target routing;
 - target-scoped deduplication in routing mode;
 - logical zones with `include`, `union`, `intersection`, and `difference`;
 - immutable process-local routing snapshots and generations;
@@ -40,7 +40,7 @@ Campaign D completed the current processor and runtime boundary:
 
 - the synchronous `DataPlaneProcessor` contract with immutable
   `ProcessingSnapshot` and `ProcessorOutput` values;
-- `PythonDataPlaneProcessor` as the sole production and normative Python
+- `PythonDataPlaneProcessor` as the sole production and behavioural Python
   reference processor;
 - explicit ingress fan-in, processor, and egress stages;
 - complete ordered processor-output batches;
@@ -49,6 +49,22 @@ Campaign D completed the current processor and runtime boundary:
 - sequential ordered egress; and
 - process-local fail-fast supervision of plain UDP, UDPSEC, fan-in, processor,
   and egress tasks.
+
+Campaign E completed the numeric and byte egress foundation:
+
+- an immutable dense, zero-based numeric ID for every configured egress
+  destination, including unnamed legacy destinations;
+- complete numeric target-only routing compilation before installation;
+- one target-only `ProcessingSnapshot` per accepted frame;
+- exact immutable bytes on every `ProcessorOutput`;
+- ordered `OutputBatch` processor results;
+- explicit numeric target IDs on every output; and
+- unified, sequential production dispatch through
+  `Forwarder.send_to_ids()`.
+
+The non-empty-batch completion barrier and sequential output and destination
+ordering remain in force. Campaign E introduced no native implementation,
+multiprocessing, IPC, coordinator, or worker process.
 
 `nmea_sproxy` implements one local UDP or serial input to one UDPSEC or explicit plain UDP output. It is not a mixer or routing engine.
 
@@ -64,15 +80,24 @@ Remaining direction includes:
 - Resource closer failures are not yet aggregated. A failing closer may mask
   the primary runtime exception or prevent a later closer from running.
 
-## Staged process architecture
+## Campaign F — Worker Readiness
 
-Already implemented in the current single service process:
+Campaign F is the next architectural campaign. Its scope is:
 
-- explicit ingress fan-in, processor, and egress stage ownership;
-- the processor-to-egress completion barrier; and
-- process-local fail-fast task supervision.
+- bounded queues and a defined backpressure policy;
+- explicit per-instance processor-state ownership;
+- lifecycle and reset semantics;
+- routing-snapshot handoff semantics; and
+- a metrics interface or boundary.
 
-Still-future staged work includes:
+This work prepares the existing single-process Python architecture for possible
+later separation. Campaign F does not itself introduce coordinator,
+ingress-worker, or egress-worker processes, multiprocessing, IPC,
+cross-process supervision, native bindings, or an ABI.
+
+## Later Process Architecture
+
+Only a later process-architecture stage may introduce:
 
 - a coordinator process;
 - dedicated ingress and egress worker processes;
@@ -80,7 +105,7 @@ Still-future staged work includes:
 - IPC and routing-snapshot distribution; and
 - worker restart and recovery policy.
 
-The intended approach is incremental. A complete multi-process rewrite is not current functionality.
+None of these process components is current functionality.
 
 ## Routing-state operations
 
@@ -113,29 +138,30 @@ Ideas that remain unimplemented include:
 - peer-to-peer routing exchange;
 - dynamic ingress and egress adapter lifecycle;
 - geographic, MMSI, vessel, or payload-aware filtering; and
-- richer monitoring, metrics, and health reporting.
+- metrics export, richer monitoring, and health reporting beyond the Campaign F
+  interface boundary.
 
-## Deferred native and adapter work
+## Later Native Implementation
 
-Campaigns C and D established the representation and synchronous Python
-processor boundaries. The following work remains deferred:
+Campaigns C through E established the representation, synchronous processor,
+numeric routing, output-byte, and egress boundaries. A later native track may
+place another processor behind those contracts and add differential-conformance
+execution.
 
-- a native implementation, native API or ABI, or C/C++ bindings;
-- a second implementation and differential native execution;
-- bytes-native assembler or output state;
-- benchmarks, profiling, or performance claims;
-- multiprocessing, coordinator, or worker-process ownership and IPC; or
-- a broader ingress and egress adapter architecture.
+No native processor is implemented. No native API, ABI, language, or binding
+technology has been selected. The Python assembler still materializes sentence
+strings even though processor output is exact immutable bytes. No benchmark,
+profiling result, or performance claim exists until measured.
 
-These items remain deferred and carry no dates. The Python implementation
-and its synchronous processor contract remain the behavioural reference. The
+This work remains deferred and carries no dates. The Python implementation and
+its synchronous processor contract remain the behavioural reference. The
 current contract is a comparison surface; no native implementation is
-currently available to run against it. The separate
+available to run against it. The separate
 [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation)
 explains how its tested behavior could support future differential conformance
 without claiming an implementation, interface, schedule, or performance
 result.
 
-See [Architecture Evolution](Architecture-Evolution) for Campaign A through D
+See [Architecture Evolution](Architecture-Evolution) for Campaign A through E
 history and [Operational Boundaries](Known-Limitations) for the current
 non-goals.

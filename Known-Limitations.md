@@ -8,16 +8,17 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 |---|---|---|
 | AISMixer ingress | Implemented | Plain UDP and authenticated UDPSEC |
 | AISMixer egress | Implemented | UDP only |
-| Data representation | Implemented | Immutable `IngressFrame`, bytes-native scanning, parse-once `ParsedSentence`; Python assembly and output remain string-based |
-| Synchronous processor boundary | Implemented | `DataPlaneProcessor.process(frame, snapshot)` returns one complete ordered `tuple[ProcessorOutput, ...]`; `PythonDataPlaneProcessor` is the sole production/reference processor |
-| Runtime stages | Implemented | Single-process ingress fan-in, processor, and sequential egress stages with a completion barrier |
+| Data representation | Implemented | Immutable `IngressFrame`, bytes-native scanning, parse-once `ParsedSentence`, string-based Python assembly, and exact immutable processor-output bytes |
+| Synchronous processor boundary | Implemented | `DataPlaneProcessor.process(frame, snapshot)` returns one ordered `OutputBatch`; `PythonDataPlaneProcessor` is the sole production/reference processor |
+| Runtime stages | Implemented | Single-process ingress fan-in, processor, and sequential numeric egress through `send_to_ids()` with a completion barrier |
 | Runtime task supervision | Implemented | Process-local fail-fast supervision of essential UDP, UDPSEC, fan-in, processor, and egress tasks |
-| Logical routing | Implemented | Static configuration; named UDP targets |
+| Logical routing | Implemented | Operator-facing named UDP targets; compiled dense numeric target IDs in the production path |
 | Runtime routing control | Implemented, opt-in | POSIX Unix-domain socket only |
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
 | Assembly fragment/group limits | Python state-object options | Defaults and service wiring are `None`; not YAML settings |
 | Secure replay/pending/active/nonce limits | Implemented hard bounds | Separate code defaults; process-local and not YAML tuning keys |
-| Coordinator/workers and IPC | Planned direction | No coordinator or dedicated ingress/egress worker processes, cross-process supervision, or IPC |
+| Campaign F worker readiness | Next architectural campaign | Bounded queues/backpressure, processor-instance ownership, lifecycle/reset, snapshot handoff, and a metrics boundary; no actual worker architecture |
+| Coordinator/workers and IPC | Later direction | No coordinator or dedicated ingress/egress worker processes, cross-process supervision, or IPC |
 | Native processor | Future possibility only | The Python-side processor contract exists; no native API, ABI, binding, or implementation exists |
 
 ## Data and processing
@@ -31,10 +32,12 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 - Blank multipart sequential IDs retain cross-transmission ambiguity within the live TTL window.
 - TAG `g` part and total fields are not assembler identity and are not cross-validated against NMEA part and total.
 - Single-sentence `c:0` uses server time while multipart `c:0` is preserved; this compatibility difference is intentional.
-- Egress sends each complete processor-output batch sequentially in tuple order.
-  A send failure prevents later outputs in that batch, but there is no retry,
-  rollback, replay, or transactional delivery. Completed processor effects are
-  retained, and no later frame is processed after processor or egress failure.
+- Egress dispatches each complete `OutputBatch` sequentially in output order
+  through `Forwarder.send_to_ids()`, and dispatches each output's numeric
+  destinations sequentially. A send failure prevents later dispatches in that
+  batch, but there is no retry, rollback, replay, transactional delivery, or
+  network-delivery acknowledgement. Completed processor effects are retained,
+  and no later frame is processed after processor or egress failure.
 
 ## State and capacity
 
@@ -72,9 +75,12 @@ See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Secur
 - There is no distributed or peer-to-peer routing exchange.
 
 One accepted `IngressFrame`, direct or adapted from a valid legacy
-`IngressEvent`, keeps one immutable routing decision. A source match against
-`frame.source_id` occurs only when the captured table is active. A table update
-applies to the next accepted frame, not the frame already in progress.
+`IngressEvent`, keeps one immutable target-only `ProcessingSnapshot`. A source
+match against `frame.source_id` occurs through the compiled numeric routing
+plan only when the captured table is active; the processor receives the
+generation, deduplication mode, and resolved numeric target IDs rather than the
+table. A table update applies to the next accepted frame, not the frame already
+in progress.
 
 ## Control plane and authorization
 
@@ -129,14 +135,24 @@ applies to the next accepted frame, not the frame already in progress.
   sole production/reference `PythonDataPlaneProcessor` now exist.
 - No native processor exists.
 - No native API or ABI, C or C++ API, or binding technology is defined.
-- Campaign C established a representation boundary, not a benchmark,
-  throughput, latency, memory, or other performance claim.
+- Campaigns C through E established representation and processing boundaries,
+  not a benchmark, throughput, latency, memory, or other performance claim.
 - Scanning is bytes-native, but the Python assembler materializes and stores
-  sentence strings and output remains string-based.
+  sentence strings. Each `ProcessorOutput.message` is exact immutable bytes.
 - End-to-end zero-copy processing is not claimed.
 
 See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
 ## Future direction
 
-The [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md) discusses staged process architecture, routing-state operations, richer observability, additional adapters, and maritime security or data-quality research. It assigns no dates and does not make those items current functionality.
+The next campaign is Campaign F worker readiness: bounded queues and
+backpressure policy, explicit per-instance processor-state ownership, lifecycle
+and reset semantics, routing-snapshot handoff semantics, and a metrics
+interface or boundary. It does not add coordinator or worker processes,
+multiprocessing, IPC, cross-process supervision, native bindings, or an ABI.
+
+The [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md)
+separates that preparation from later process architecture, later native
+implementation, routing-state operations, richer observability, additional
+adapters, and maritime security or data-quality research. It assigns no dates
+and does not make those items current functionality.

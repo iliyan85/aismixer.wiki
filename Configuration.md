@@ -87,7 +87,9 @@ forwarders:
     source_ip: 192.0.2.15
 ```
 
-Named forwarders create target IDs such as `udp:aishub`. Unnamed forwarders are valid only in legacy broadcast mode.
+Named forwarders create operator-facing target names such as `udp:aishub`.
+Unnamed forwarders are valid only in legacy broadcast mode. Numeric egress
+target IDs are assigned internally and are not configuration values.
 
 Omitted `source_ip` lets the operating system select the source address. `source_ip` must be a literal IP address; `null`, hostnames, and CIDR values are invalid.
 
@@ -126,7 +128,9 @@ routing:
         - udp:aishub
 ```
 
-`routing` must contain only `zones` and `routes`. Unknown fields, missing fields, invalid zone expressions, unknown route zones, and unknown target IDs fail validation.
+`routing` must contain only `zones` and `routes`. Unknown fields, missing
+fields, invalid zone expressions, unknown route zones, and unknown target names
+fail validation.
 
 See [Routing Engine](Routing-Engine).
 

@@ -1,6 +1,10 @@
 # Routing Engine
 
-AISMixer routing maps internal source IDs to named egress target IDs through logical source zones and ordered route declarations.
+AISMixer routing maps internal source IDs to operator-facing named egress
+targets through logical source zones and ordered route declarations.
+Configuration, `RouteDefinition.to`, status, control responses, and CLI output
+continue to use strings such as `udp:aishub`. Production processing and egress
+use separate process-local numeric target IDs compiled from those names.
 
 ## Legacy Mode
 
@@ -8,7 +12,7 @@ Legacy mode is active when no routing table is installed:
 
 - no active routing table;
 - global deduplication;
-- broadcast to all configured UDP forwarders;
+- all configured UDP destinations represented by their numeric registry IDs;
 - unnamed forwarders remain valid.
 
 This is the default behavior when `routing:` is omitted or `routing: null` is used in the startup configuration.
@@ -17,16 +21,33 @@ This is the default behavior when `routing:` is omitted or `routing: null` is us
 
 Routing mode is active when a valid routing table is loaded at startup or installed through runtime control:
 
-- named UDP targets;
+- string-facing named UDP route targets;
 - internal `source_id`;
-- internal `target_id`;
 - ordered routes;
-- immutable routing table;
+- immutable routing table with a compiled numeric target-only plan;
 - target-scoped deduplication.
 
 Route matching uses internal `source_id`. It does not use the emitted NMEA TAG `s`.
 
-Unknown target IDs fail validation. Current route targets must reference named UDP forwarders already available in the running process.
+Unknown target names fail validation. Current route targets must reference
+named UDP forwarders already available in the running process.
+
+## External names and numeric egress identity
+
+`Forwarder` owns one immutable destination tuple. Every configured destination
+receives its dense zero-based position as a numeric egress ID, including
+unnamed destinations that can participate only in legacy mode. The forwarder
+also exposes an immutable mapping from each named target string to its numeric
+ID.
+
+Numeric IDs are process-local implementation values. They can change after
+restart if destination declaration order changes and must not be written into
+YAML, control requests, status tooling, or other external interfaces.
+
+Before a routing candidate is installed, AISMixer resolves every target name
+through the forwarder's immutable mapping and compiles the complete numeric
+target-only plan. Unknown names or any other compilation or replacement
+failure leave the active routing snapshot unchanged.
 
 Built-in UDP and UDPSEC producers supply immutable `IngressFrame` objects.
 Legacy `IngressEvent` remains supported through one compatibility adapter when
@@ -35,16 +56,25 @@ events and unsupported queue-item types are ignored before any routing snapshot
 or match.
 
 When routing state is present, the processor stage captures one immutable
-routing snapshot for each accepted frame before processor invocation. If that
-snapshot contains an active table, `PythonDataPlaneProcessor` matches
-`frame.source_id` exactly once. Every accepted `!AIVDM` and `!AIVDO` sentence
-extracted from the frame uses the same snapshot and match result; routing is
-not decided separately for each sentence.
+routing-state snapshot for each accepted frame before processor invocation. If
+that snapshot contains an active table, orchestration calls
+`match_target_ids(frame.source_id)` exactly once. Production matching uses the
+compiled source sets and numeric targets; it performs no target-name lookup and
+returns no route names. Every accepted `!AIVDM` and `!AIVDO` sentence extracted
+from the frame uses the same resolved target tuple; routing is not decided
+separately for each sentence.
+
+The processor receives a `ProcessingSnapshot` containing only the routing
+generation, `PER_TARGET` deduplication mode, and resolved numeric target tuple.
+It receives no `RoutingTable`, and the snapshot is not itself the compiled
+routing program. The descriptive `RoutingTable.match()` compatibility API
+remains string-facing; it is not the production hot path.
 
 A concurrent routing replacement affects the next accepted frame to reach this
 boundary, not a frame already being processed. Absent routing state, or a
 disabled snapshot with no table, selects legacy broadcast mode and global
-deduplication. See the [Behavioural Contract](Behavioural-Contract) and
+deduplication through a `GLOBAL` processor snapshot containing all numeric
+destination IDs. See the [Behavioural Contract](Behavioural-Contract) and
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the exact compatibility and snapshot boundaries.
 
@@ -58,7 +88,11 @@ udpsec:<authenticated-station-id>
 udp:<forwarder-id>
 ```
 
-Plain UDP input source identity prefers `udp_inputs[].id`, then UDP alias map, then remote IP. UDPSEC source identity is based on the authenticated station ID. Named UDP forwarders become target IDs such as `udp:aishub`.
+Plain UDP input source identity prefers `udp_inputs[].id`, then UDP alias map,
+then remote IP. UDPSEC source identity is based on the authenticated station
+ID. Named UDP forwarders expose external target names such as `udp:aishub`.
+These strings are not dense numeric egress IDs and are not TAG-sanitized
+output labels.
 
 ## Logical Zones
 
@@ -105,7 +139,9 @@ Operands for `union`, `intersection`, and `difference` are zone names, not sourc
 
 ## Routes
 
-Routes are evaluated in declaration order. Multiple matching routes may contribute target IDs. Repeated targets are deduplicated by first occurrence.
+Routes are evaluated in declaration order. Targets within each route retain
+their declaration order. Multiple matching routes may contribute the same
+target; the compiled numeric result retains its first occurrence only.
 
 ```yaml
 routing:
@@ -127,3 +163,17 @@ See the main repository examples:
 - [config-routing-control.yaml](https://github.com/iliyan85/aismixer/blob/main/examples/config-routing-control.yaml)
 
 The older [Routing Model](Routing-Model) page is retained as a stable inbound URL.
+
+## Empty matches
+
+With routing enabled, no matched target produces `PER_TARGET + ()`. Processing
+still performs scanning, assembly, and multipart metadata lifecycle work, but
+there is no global deduplication admission, the output builder is not invoked,
+and the result is an empty `OutputBatch`.
+
+This differs from `GLOBAL + ()`, where an empty forwarder registry still uses
+global deduplication and may construct output with an explicit empty target
+tuple, although no datagram is dispatched. See
+[Processing and Routing Model](Data-Plane) and the
+[normative behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+for the exact edge cases.

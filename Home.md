@@ -17,22 +17,25 @@ plain UDP producers   authenticated UDPSEC producers
            shared processor queue
                     |
              processor stage
+       one target-only ProcessingSnapshot
                     |
-       PythonDataPlaneProcessor
+       PythonDataPlaneProcessor.process()
                     |
- complete ordered ProcessorOutput tuple
+          ordered OutputBatch
                     |
         private completion barrier
                     |
                egress stage
                     |
-      broadcast or named UDP targets
+ sequential numeric egress via send_to_ids()
 ```
 
 The built-in UDP and UDPSEC producers now enqueue immutable `IngressFrame`
 objects. Ingress fan-in transports queue items unchanged. The processor stage
-coerces compatibility input, captures one immutable snapshot per accepted
-frame, and calls the synchronous processor once. Scanning is bytes-native,
+coerces compatibility input and creates one immutable, target-only
+`ProcessingSnapshot` per accepted frame. That snapshot carries the routing
+generation, deduplication mode, and already resolved numeric egress target IDs.
+The stage calls the synchronous processor once. Scanning is bytes-native,
 relevant fragment and TAG metadata is parsed once, and
 `feed_parsed_outcome()` is the production assembler path.
 
@@ -42,14 +45,17 @@ pending server session, and promotes it only after encrypted sequence-zero
 confirmation. See [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for
 the protocol, deployment, and security boundaries.
 
-`PythonDataPlaneProcessor` is the sole production processor and the normative
-Python reference implementation. It returns each frame's complete ordered
-output tuple before asynchronous egress begins; the Python assembler still
-materializes sentence strings for assembly and output.
+`PythonDataPlaneProcessor` is the sole production processor and the behavioural
+Python reference implementation. It returns each frame's ordered `OutputBatch`
+before asynchronous egress begins. Each `ProcessorOutput` contains the exact
+immutable bytes for one fully formatted sentence and explicit ordered numeric
+target IDs. The Python assembler still materializes sentence strings
+internally, while output construction performs one UTF-8 encoding per emitted
+sentence.
 
 See the
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
-for the cumulative Campaign C and Campaign D architecture.
+for the cumulative Campaign C through Campaign E architecture.
 
 The current data plane runs in one Python process. An optional POSIX
 Unix-domain control socket lets `aismixerctl` inspect, replace, or disable the
@@ -59,21 +65,30 @@ active routing snapshot without changing the startup configuration file.
 
 - Plain UDP and authenticated ephemeral P-256 ECDHE UDPSEC ingress with
   directional keys and confirmed pending-to-active promotion.
+- Immutable bytes-native ingress through `IngressFrame`, with one legacy
+  `IngressEvent` compatibility adapter.
 - `!AIVDM` and `!AIVDO` extraction and out-of-order multipart assembly.
 - Controlled NMEA TAG `s`, `c`, and `g` handling.
 - Legacy global deduplication and broadcast forwarding.
-- Logical `source_id`-to-`target_id` routing with target-scoped deduplication.
+- Logical source-ID-to-named-target routing with target-scoped deduplication.
 - Static routing plus opt-in runtime `routing.status`, `routing.replace`, and `routing.disable`.
 - UDP egress, ingress allow-lists, and optional outbound source-address binding.
 - `nmea_sproxy` relations from one local UDP or serial input to one UDPSEC or explicitly trusted plain UDP output.
-- A synchronous `DataPlaneProcessor` contract with immutable snapshot and output values.
+- A synchronous `DataPlaneProcessor` contract with immutable target-only
+  snapshots and ordered `OutputBatch` results.
+- Compiled numeric target-only routing with process-local dense egress IDs.
+- Exact immutable output bytes and unified numeric egress through
+  `Forwarder.send_to_ids()`.
 - Explicit ingress fan-in, processor, and egress runtime stages.
-- A completion barrier that prevents later-frame processor runahead while a non-empty batch is in egress.
+- A completion barrier that prevents later-frame processor runahead while a
+  non-empty `OutputBatch` is in egress.
 - Process-local fail-fast supervision of every essential ingress and runtime-stage task.
 
 ## Implemented and future boundary
 
-Python is both the current runtime and the normative behavioural reference.
+Python is the current runtime and behavioural reference implementation. The
+canonical repository behavioural contract is normative for exact tested
+semantics.
 The stable Python-side processor contract is implemented, but no native
 processor, native API, ABI, or binding exists.
 
@@ -82,10 +97,18 @@ replay/pending/active/private-nonce state, and routing snapshots are
 process-local. Restart loses runtime routing changes and secure state; neither
 is durable or shared between processes.
 
-Coordinator and worker processes, cross-process supervision and recovery, IPC
-state distribution, native processing, configuration reload, persistent
-runtime routing, additional egress adapters, spoof or anomaly detection, and
-long-term AIS storage or analytics remain future work. See
+Campaign F is the next architectural campaign. It is worker readiness within
+the current Python, single-process architecture: bounded queues and a
+backpressure policy, explicit per-instance processor-state ownership,
+lifecycle and reset semantics, routing-snapshot handoff semantics, and a
+metrics interface or boundary.
+
+Campaign F does not introduce coordinator, ingress-worker, or egress-worker
+processes, multiprocessing, IPC, cross-process supervision, native processing,
+bindings, or an ABI. Those process-separation and native-implementation tracks,
+along with configuration reload, persistent runtime routing, additional egress
+adapters, spoof or anomaly detection, and long-term AIS storage or analytics,
+remain later work. See
 [Operational Boundaries](Known-Limitations),
 [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation), and
 [Roadmap](Roadmap).

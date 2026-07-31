@@ -21,19 +21,21 @@ plain UDP producers              UDPSEC producers
              shared processor queue
                         |
                  processor stage
-       compatibility coercion and snapshot acquisition
+ compatibility coercion, snapshot acquisition,
+       and numeric target-only matching
                         |
              PythonDataPlaneProcessor
  bytes-native scan, parsing, assembly, TAG context,
-       deduplication, routing, and TAG construction
+        deduplication, and output construction
                         |
-        complete ordered ProcessorOutput tuple
+              ordered OutputBatch
+       exact bytes + numeric target IDs
                         |
              private completion barrier
                         |
                    egress stage
                         |
-          broadcast or named UDP target sends
+     sequential Forwarder.send_to_ids() dispatch
                         |
                     Forwarder
 
@@ -47,20 +49,21 @@ aismixerctl -> Unix socket -> control protocol -> RoutingState
 | `aismixer.py` | Loads startup configuration; creates runtime queues; wires ingress fan-in, processor, and egress stages; supervises essential process-local tasks; and starts the optional routing-control service. |
 | `nmea_sproxy` | Station-side process that maps one local UDP or serial input to one configured UDPSEC or explicit plain UDP output. |
 | `aismixerctl.py` | CLI client for the local routing-control socket. It sends control requests; it does not compile or install routes itself. |
-| `core/data_plane.py` | Defines the immutable `ProcessingSnapshot`, `RoutingDisposition`, and `ProcessorOutput` values and the synchronous `DataPlaneProcessor.process(frame, snapshot)` protocol. |
-| `core/python_data_plane.py` | Implements `PythonDataPlaneProcessor`, the sole production data-plane processor and normative Python reference implementation. |
+| `core/data_plane.py` | Defines immutable `ProcessingSnapshot`, `ProcessorOutput`, and `OutputBatch` values plus the synchronous `DataPlaneProcessor.process(frame, snapshot)` protocol. |
+| `core/python_data_plane.py` | Implements `PythonDataPlaneProcessor`, the sole production data-plane processor and behavioural Python reference implementation. |
+| `core/output_builder.py` | Constructs each complete TAG-plus-NMEA output as exact immutable bytes with one CRLF and one UTF-8 encoding. |
 | `core/ingress_frame.py` | Defines immutable ingress frames, explicit payload text modes, producer helpers, and the legacy compatibility adapter. |
 | `core/nmea_scanner.py` | Scans frame bytes and returns immutable half-open sentence and TAG spans. |
 | `core/parsed_sentence.py` | Parses fragment and relevant TAG metadata once while retaining the originating frame and spans. |
 | `assembler.py` | Owns multipart NMEA fragment groups, shared parsed/string lifecycle outcomes, limits, and assembler statistics. |
 | `dedup.py` | Owns the process-local duplicate cache and global or explicit target scopes. |
 | `meta_writer.py` | Constructs outbound NMEA TAG blocks and their checksums. |
-| `core/routing.py` | Compiles logical zones and ordered routes into an immutable `RoutingTable`. |
+| `core/routing.py` | Resolves logical zones and compiles ordered string-facing routes into an immutable numeric target-only production plan. |
 | `core/routing_state.py` | Owns the current process-local routing snapshot and generation. |
 | `core/routing_control.py` | Validates a complete candidate and atomically replaces or disables routing state. |
 | `core/routing_control_protocol.py` | Implements the versioned JSON request/response methods and errors. |
 | `core/routing_control_unix.py` | Provides POSIX Unix-domain NDJSON framing and socket lifecycle. |
-| `forwarder.py` | Owns UDP destinations, named `target_id` values, socket creation, broadcast, and targeted sends. |
+| `forwarder.py` | Owns the immutable dense numeric registry for every UDP destination, the external-name mapping for named targets, socket creation, and UDP dispatch. |
 | `aismixer_secure.py` | Implements UDPSEC server-side transcript authentication, ephemeral ECDHE, directional key derivation, pending confirmation and promotion, authenticated decryption, bounded secure state, and secure ingress frames. |
 
 ## UDPSEC establishment and state ownership
@@ -88,7 +91,7 @@ observed UDP peer socket address and own separate client-to-server and
 server-to-client AES-256-GCM contexts.
 
 Only fully validated secure NMEA data under an active session becomes an
-immutable `IngressFrame`. The frame then enters the same Campaign D ingress,
+immutable `IngressFrame`. The frame then enters the same current ingress,
 processor, and ordered-egress boundary as any other accepted frame. See
 [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for the exchange and
 [UDPSEC Security and State](Security-Model) for security scope.
@@ -135,14 +138,19 @@ acquisition, processor invocation, extraction, assembly, or deduplication.
 The stage continues with later items.
 
 For every accepted frame, the processor stage captures exactly one immutable
-processing snapshot from the process-local `RoutingState` and invokes the
-configured `DataPlaneProcessor` exactly once. If the captured table is active,
-`PythonDataPlaneProcessor` matches `frame.source_id` once. Every supported
-sentence extracted from the frame reuses that result.
+snapshot from the process-local `RoutingState`. With an active table,
+orchestration calls `match_target_ids(frame.source_id)` once and builds a
+`PER_TARGET` `ProcessingSnapshot` from the resulting ordered numeric IDs. With
+no active table, it builds a `GLOBAL` snapshot containing all numeric
+forwarder IDs, including IDs assigned to unnamed legacy destinations.
 
-No state object, or a snapshot whose table is `None`, selects legacy broadcast
-behavior. A concurrent control update affects a later accepted frame, not the
-frame already in progress.
+`ProcessingSnapshot` is the immutable processor view for that frame. It
+contains only the routing generation, deduplication mode, and resolved numeric
+target tuple; it contains no `RoutingTable`, name mapping, transport, queue,
+`Future`, or asyncio object and is not itself the compiled routing program.
+The configured `DataPlaneProcessor` is then invoked exactly once. A concurrent
+control update affects a later accepted frame, not the frame already in
+progress.
 
 ### 3. Process synchronously
 
@@ -159,10 +167,10 @@ fragments enter a group keyed by assembler identity plus NMEA sequential ID,
 channel, and declared total. The Python assembler still materializes and stores
 sentence strings; it is not bytes-native.
 
-`PythonDataPlaneProcessor` performs routing matching, scanning, parsing,
-assembly, multipart metadata handling, deduplication, and outbound TAG
-construction synchronously. It returns one complete ordered
-`tuple[ProcessorOutput, ...]` for the frame before asynchronous egress begins.
+`PythonDataPlaneProcessor` performs scanning, parsing, assembly, multipart
+metadata handling, deduplication, and output construction synchronously. It
+returns one complete ordered `OutputBatch` for the frame before asynchronous
+egress begins.
 
 ### 4. Keep state ownership explicit
 
@@ -183,31 +191,49 @@ acquisition and invocation; the egress stage owns asynchronous dispatch;
 A single message is deduplicated by its exact extracted sentence. A completed multipart message is decided once using its ordered tuple of exact sentences.
 
 `PythonDataPlaneProcessor` creates ordered, transport-independent
-`ProcessorOutput` values, not one output per destination. The egress stage
-interprets each output's `RoutingDisposition`:
+`ProcessorOutput` values, not one output per destination. Each value contains
+one fully formatted immutable `bytes` sentence and its explicit ordered tuple
+of numeric egress target IDs. An empty target tuple is valid.
 
-- Legacy mode uses one global deduplication scope and marks each emitted
-  `ProcessorOutput` as `LEGACY_BROADCAST` with no target IDs. The egress stage
-  later calls `Forwarder.send()`, which performs broadcast fan-out.
-- Routing mode uses one independent deduplication scope per matched
-  `target_id`. Each emitted targeted `ProcessorOutput` carries the eligible
-  `target_ids`, and the egress stage later calls `Forwarder.send_to()`.
+In `GLOBAL` mode, one global deduplication decision governs output and every
+eligible `ProcessorOutput` carries the complete numeric destination registry.
+In `PER_TARGET` mode, each matched numeric ID is an independent deduplication
+scope and only eligible IDs are retained on the output.
 
-An empty output tuple completes locally. A non-empty tuple crosses the private
-processor-to-egress handoff, and the processor stage waits on its completion
-barrier before consuming the next ingress item.
+`OutputBatch` is the public ordered processor result and contains only
+`ProcessorOutput` values. An empty batch is valid and completes locally. A
+non-empty batch crosses a private processor-to-egress envelope, and the
+processor stage waits on its runtime completion barrier before consuming the
+next ingress item. Neither the envelope nor its `Future` is part of
+`OutputBatch`. Empty targets have different `GLOBAL` and `PER_TARGET`
+semantics; see [Empty-target semantics](Data-Plane#empty-target-semantics) for
+the architectural distinction and the
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+for exact edge cases.
 
-### 6. Dispatch through egress
+### 6. Build exact bytes and dispatch through egress
 
-The egress stage sends `ProcessorOutput` values sequentially in tuple order.
-Legacy broadcast uses the existing broadcast send path; routed output uses
-named-target sends. A send failure prevents later outputs in the batch from
-being sent. Already completed processor effects are not rolled back, and no
-later frame is processed after processor or egress failure.
+`core.output_builder.build_output_bytes()` is the sole production output
+builder. It delegates TAG formatting and checksum work to the canonical meta
+writer, appends exactly one CRLF to the complete TAG-plus-NMEA text, and
+encodes that sentence to UTF-8 once. Multipart fragments remain separate
+payloads; a complete group is never concatenated into one network payload.
 
-This boundary is neither transactional delivery nor a durable
-acknowledgement. It provides no retry, rollback, replay, or partial-send
-recovery guarantee.
+The egress stage walks `OutputBatch.outputs` sequentially. Every production
+output is dispatched through
+`Forwarder.send_to_ids(output.target_ids, output.message)`, whose selected
+destinations are also visited sequentially. `Forwarder` receives bytes and
+does not encode or normalize them; it passes the same bytes object to every
+selected destination. Debug decoding changes only a display view.
+`Forwarder.send()` and string-targeted `send_to()` remain compatibility APIs,
+not production orchestration paths.
+
+A dispatch failure prevents later outputs in the batch from being attempted.
+Already completed processor effects are not rolled back, and no later frame is
+processed after processor or egress failure. The private completion signal is
+an in-process ordering barrier, not an ingress or network-delivery
+acknowledgement. The current implementation provides no restart, retry,
+rollback, replay, transaction, or delivery guarantee.
 
 ### 7. Supervise the process-local runtime
 
@@ -278,6 +304,9 @@ See [Runtime Routing Control](Runtime-Routing-Control).
   `PythonDataPlaneProcessor` does.
 - Routing `source_id` is internal and remains separate from emitted TAG `s`.
 - UDPSEC station identity is cryptographic transport identity; TAG metadata and plain UDP source IP are not.
+- Configuration, status, control, CLI output, and `RouteDefinition.to` remain
+  string-facing. Numeric egress IDs are dense process-local registry positions,
+  not configuration values or stable external identifiers.
 - Routing updates can select only named UDP targets already present in the running process.
 - Runtime state is process-local and non-durable. Restart reconstructs it from startup configuration and new traffic.
 

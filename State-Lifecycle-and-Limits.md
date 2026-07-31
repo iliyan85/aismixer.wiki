@@ -12,7 +12,7 @@ running Python service.
 
 | State | Authoritative owner | Identity | Clock | TTL | Capacity | Duplicate refresh | Removal reasons | Durable |
 |---|---|---|---|---|---|---|---|---|
-| Deduplication entries | One process-local `Deduplicator`, owned by `PythonDataPlaneProcessor` | `(scope, logical key)`; the scope is global or a `target_id` | Local monotonic clock | 30 seconds by default | Optional `max_entries`; current service wiring uses `None` | No | Expiry, capacity eviction, reset | No |
+| Deduplication entries | One process-local `Deduplicator`, owned by `PythonDataPlaneProcessor` | `(scope, logical key)`; the scope is global or a process-local numeric `EgressTargetId` | Local monotonic clock | 30 seconds by default | Optional `max_entries`; current service wiring uses `None` | No | Expiry, capacity eviction, reset | No |
 | Multipart assembly groups | One process-local `AIVDMAssembler`, owned by `PythonDataPlaneProcessor` | `(source_identity, sequential_id, channel, declared_total)`; the processor passes `frame.assembler_key` as `source_identity` | Local monotonic clock | 1.0 second by default | Optional `max_pending_groups`; current service wiring uses `None` | Exact duplicate: no; unique progress: yes | Expiry, conflict, completion, capacity eviction, reset | No |
 | Multipart fragment declarations | `AIVDMAssembler` admission policy | Declared total on the incoming sentence | None before admission | Not applicable | Optional `max_fragments_per_group`; current service wiring uses `None` | Not applicable | Rejected as `LIMIT_EXCEEDED` before group state is touched | No |
 | Multipart TAG `s`, `c`, and `g` context | `PythonDataPlaneProcessor` | Exact assembler `AssemblyKey` | No independent clock | Follows the owning assembler generation | No independent capacity; current assembler group capacity is unbounded | Metadata on an exact duplicate may refine context without refreshing assembly TTL | Assembler-reported conflict, expiry, or capacity removal; completion; reset keys if reset is invoked | No |
@@ -45,6 +45,8 @@ Each state domain has one owner:
   associated with those groups.
 - `SecureState` owns replay records, independent pending and active session
   stores, each session's private nonces, promotion, and their statistics.
+- `Forwarder` owns the immutable dense zero-based numeric egress registry,
+  including IDs for unnamed legacy destinations.
 - `RoutingState` owns the active routing snapshot and generation number.
 
 Auxiliary queues and ordering indexes support expiry or deterministic eviction;
@@ -194,13 +196,19 @@ without changing the current snapshot.
 
 After direct frames and valid legacy `IngressEvent` values cross the
 compatibility adapter, the processor stage captures one routing snapshot for
-each accepted `IngressFrame` and supplies the corresponding immutable
-`ProcessingSnapshot` to the processor. `PythonDataPlaneProcessor` matches
-`frame.source_id` once only when that table is active, and every accepted
-sentence from the frame uses the same result. An update during that frame
-affects the next accepted frame, not work already using the captured table.
-Older immutable snapshots remain safe for existing readers, but `RoutingState`
-owns only the current snapshot and does not maintain durable history.
+each accepted `IngressFrame`. When its table is active, orchestration calls
+`match_target_ids(frame.source_id)` once and constructs an immutable
+`ProcessingSnapshot` containing the routing generation, per-target
+deduplication mode, and ordered numeric egress IDs. When routing is disabled,
+the processing snapshot selects global deduplication and carries all numeric
+IDs in the `Forwarder` registry. `ProcessingSnapshot` contains no
+`RoutingTable` and is not the compiled routing program.
+
+Every accepted sentence from the frame uses the same target-only processing
+view. An update during that frame affects the next accepted frame, not work
+already using the captured routing-state snapshot. Older immutable routing
+snapshots remain safe for existing readers, but `RoutingState` owns only the
+current snapshot and does not maintain durable history.
 
 Routing state has no TTL, capacity eviction, or lifecycle-statistics object.
 Runtime changes are neither written back to static configuration nor shared
@@ -217,6 +225,8 @@ All state in the table is in memory:
   metadata, secure replay, pending, active, and nonce state, and runtime routing
   changes;
 - independent processes do not share state;
+- numeric egress target IDs are process-local registry positions, not stable
+  external identifiers or operator configuration values;
 - no multiprocessing coordinator currently distributes routing generations or
   processing state;
 - runtime routing replacement does not rewrite `config.yaml`;
