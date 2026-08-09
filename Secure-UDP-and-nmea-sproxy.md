@@ -432,6 +432,10 @@ input:
 ```
 
 Windows serial port strings such as `COM4` are also accepted in manual mode.
+The proxy serial reader uses its own bounded thread-to-async queue. If that
+queue fills, it drops the oldest queued line so fresher real-time input can
+continue. This is separate from AISMixer's wait-based runtime-stage queue
+policy.
 
 ## Output examples
 
@@ -465,13 +469,12 @@ output:
 
 ## Atomic cutover and deployment
 
-The authenticated ephemeral handshake was an atomic protocol cutover. The old
-and current secure-handshake implementations are intentionally not
-interoperable. There is no fallback, old/current coexistence mode, negotiation
-switch, certificate system, or algorithm negotiation. Update AISMixer and
-every affected `nmea_sproxy` endpoint before expecting secure traffic to
-resume; a rolling deployment with unmatched endpoints cannot maintain UDPSEC
-interoperability.
+The authenticated ephemeral handshake was an atomic protocol cutover. The
+v0.2.0 UDPSEC wire handshake is intentionally incompatible with v0.1.0. There
+is no fallback, old/current coexistence mode, negotiation switch, certificate
+system, or algorithm negotiation. Update AISMixer and every affected
+`nmea_sproxy` endpoint before expecting secure traffic to resume; a rolling
+deployment with unmatched versions cannot maintain UDPSEC interoperability.
 
 The identity-key files, out-of-band trust configuration, relation settings,
 secure listener settings, and ordinary liveness settings remain usable.
@@ -479,9 +482,10 @@ Normal AISMixer and `nmea_sproxy` lifecycle operations preserve operator
 configuration and keys. No automatic downgrade occurs.
 
 The `nmea_sproxy` installer and updater deploy the shared
-`core/udpsec_crypto.py` and `core/udpsec_protocol.py` modules into
-`/opt/nmea_sproxy/core/` together with the proxy runtime. This shared installed
-layout is required; do not copy only `nmea_sproxy.py`.
+`core/network_policy.py`, `core/udpsec_crypto.py`, and
+`core/udpsec_protocol.py` modules into `/opt/nmea_sproxy/core/` together with
+the proxy runtime. This shared installed layout is required; do not copy only
+`nmea_sproxy.py`.
 
 Installed singleton layout:
 
@@ -501,10 +505,11 @@ The installer creates the config, instance, key, runtime, and unit layout,
 preserves existing configs and keys, enables only the singleton service, and
 starts no service automatically.
 
-The proxy update script refreshes runtime, shared protocol/crypto modules, and
-unit files. It does not modify `/etc/nmea_sproxy` configs or keys and does not
-restart singleton or template instances automatically. Restart the selected
-services only after both sides are deployed.
+The proxy update script refreshes runtime, shared network-policy and
+protocol/crypto modules, and unit files, then reloads systemd. It does not
+modify `/etc/nmea_sproxy` configs or keys and does not restart singleton,
+template, or manually run proxy processes automatically. Restart every
+affected proxy only after both sides are deployed.
 
 The uninstall script preserves `/etc/nmea_sproxy` by default. Use
 `--purge-config` only when operator configs and keys should also be removed.

@@ -137,11 +137,13 @@ ingress producers
     -> UDP forwarders
 ```
 
-Fan-in transports input without processing it. The processor stage rejects
-unsupported items before snapshot acquisition, then captures one snapshot and
-calls the processor once per accepted frame. Empty output completes locally;
-a non-empty batch crosses the private egress handoff, and the processor stage
-does not consume the next frame until that batch completes.
+At the Campaign D closure, fan-in transported input without processing it. The
+processor stage rejected unsupported items before snapshot acquisition, then
+captured one snapshot and called the processor once per accepted frame. Empty
+output completed locally; a non-empty batch crossed the private egress handoff,
+and the processor stage did not consume the next frame until that batch
+completed. Campaign F later moved compatibility handling and snapshot binding
+to capacity-safe fan-in admission while preserving serialized processor calls.
 
 The egress stage dispatches outputs sequentially in result order. A dispatch
 failure prevents later outputs in that batch and prevents later-frame
@@ -220,32 +222,48 @@ Is it durable or shared?
 
 This is the basis for the [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) model and the [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
-## Campaign F and later architecture
+## Campaign F: Worker Readiness
 
 The maintained [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md)
-describes staged work without dates.
+describes remaining staged work without promised dates.
 
-### Campaign F — Worker Readiness
+Campaign F closed on 2026-08-09. It completed the Worker Readiness foundation
+inside the existing single Python process:
 
-Campaign F is the next architectural campaign:
+- one private 1024-item ingress queue for each input, shared 1024-item
+  processing admission, and a one-batch egress queue;
+- wait-based process-local backpressure, without a stage-level drop-on-full
+  branch;
+- capacity-safe binding of each frame and immutable processing snapshot into a
+  `ProcessingWorkItem` only after processing capacity becomes available;
+- one explicitly owned `PythonDataPlaneProcessor` instance with synchronous,
+  ordered reset semantics;
+- immutable pull-based queue, processor, egress-operation, input-traffic, and
+  output-traffic statistics; and
+- read-only runtime statistics plus interactive operation through
+  `aismixerctl`.
 
-- bounded queues and a defined backpressure policy;
-- explicit per-instance processor-state ownership;
-- lifecycle and reset semantics;
-- routing-snapshot handoff semantics; and
-- a metrics interface or boundary.
+Campaign F refined the earlier snapshot boundary: a frame waiting for
+processing capacity has captured no routing state and may see a later routing
+replacement, while an admitted work item retains its bound generation and
+target IDs. It also kept the Campaign D ordered processor-to-egress barrier:
+later work may be admitted, but the next processor call does not begin until
+the current non-empty batch completes its awaited local egress work.
 
-It prepares the current single-process Python architecture for possible later
-separation. It does not introduce coordinator, ingress-worker, or egress-worker
-processes, multiprocessing, IPC, cross-process supervision, native bindings,
-or an ABI.
+These are bounded and observable in-process boundaries that can later become
+worker boundaries. Campaign F did not introduce coordinator, ingress-worker,
+processor-worker, or egress-worker processes, multiprocessing, IPC,
+cross-process supervision or metrics aggregation, native bindings, or an ABI.
+
+## Later architecture
 
 ### Later Process Architecture
 
 Only later process-architecture work may introduce a coordinator process,
-dedicated ingress and egress workers, cross-process supervision and failure
-handling, IPC, routing-snapshot distribution, and restart or recovery policy.
-None is implemented today.
+dedicated ingress, processor, and egress workers, cross-process supervision and
+failure handling, IPC, routing-snapshot distribution, restart or recovery
+policy, and metrics aggregation. None is implemented today, and this Roadmap
+direction is not a fixed final architecture contract.
 
 ### Later Native Implementation
 
@@ -255,7 +273,7 @@ API, ABI, or binding has been selected or implemented, and no benchmark or
 performance claim exists until measured.
 
 Other future tracks include optional routing-state restoration, safe
-configuration reload, rollback history, richer operational visibility,
+configuration reload, rollback history, exported or persistent monitoring,
 additional egress and control transports, and maritime security or feed-quality
 research. These are directions, not implemented guarantees.
 

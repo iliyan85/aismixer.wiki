@@ -15,15 +15,26 @@ AISMixer loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `c
 Both repository and installed workflows process direct `!AIVDM` and `!AIVDO` input in this order:
 
 ```text
-accepted IngressFrame (direct or adapted from a legacy IngressEvent)
-    -> one routing snapshot; match_target_ids(frame.source_id) only when active
-    -> one immutable target-only ProcessingSnapshot
+UDP / UDPSEC producers
+    -> private bounded ingress queues (1024 items per input)
+    -> fan-in compatibility adaptation
+    -> bounded processing admission (1024 items)
+    -> capacity permit, then routing snapshot and target match
+    -> ProcessingWorkItem(IngressFrame, ProcessingSnapshot)
     -> bytes-native scanning and ParsedSentence metadata
     -> multipart assembly through feed_parsed_outcome() and metadata selection
     -> deduplication
     -> one ordered OutputBatch of exact immutable output bytes
-    -> sequential numeric UDP egress through send_to_ids()
+       -> empty: local completion
+       -> non-empty: bounded egress handoff (1 batch)
+          -> sequential numeric UDP egress through send_to_ids()
+          -> awaited local batch completion
 ```
+
+A frame waiting for processing capacity has no bound routing state and can see
+a later routing replacement. An admitted work item keeps its bound snapshot.
+Full AISMixer runtime stages wait and apply backpressure; this neither makes
+UDP reliable nor replays queued work after fail-fast termination.
 
 The Python assembler still materializes and stores sentence strings, but each
 fully formatted emitted sentence is encoded once as exact immutable bytes.
@@ -32,21 +43,23 @@ dense numeric egress IDs remain process-local. See
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the detailed representation boundaries.
 
-See the [Behavioural Contract](Behavioural-Contract) for exact processing semantics.
+See the canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+for exact processing semantics.
 
 ## Installed Mode
 
 Install the repository-managed service and global CLI wrapper:
 
 ```bash
-./install.sh
+bash ./install.sh
 ```
 
 Then start and inspect the service:
 
 ```bash
-systemctl start aismixer
-systemctl status aismixer
+sudo systemctl start aismixer
+sudo systemctl status aismixer
 ```
 
 The lifecycle scripts are privilege-aware:
@@ -58,34 +71,34 @@ The lifecycle scripts are privilege-aware:
 Installation enables `aismixer.service` but does not automatically start AISMixer. Existing `/etc/aismixer` configuration, UDP alias maps, authorized station keys, and server keys are preserved. The update script refreshes installed runtime files and restarts AISMixer. The uninstall script removes installed runtime files and the service but preserves `/etc/aismixer` by default. Use:
 
 ```bash
-./uninstall.sh --purge-config
+bash ./uninstall.sh --purge-config
 ```
 
 only when configuration and keys should also be removed.
 
 ## Secure Station Deployment
 
-UDPSEC is a coordinated endpoint deployment. The current AISMixer secure
-listener and current `nmea_sproxy` use authenticated ephemeral P-256 ECDHE and
-are intentionally not interoperable with the former handshake. There is no
-handshake compatibility selector or automatic downgrade. Update both endpoints
-from the same current source before expecting secure traffic to resume.
+UDPSEC is a coordinated endpoint deployment. The v0.2.0 AISMixer secure
+listener and `nmea_sproxy` use authenticated ephemeral P-256 ECDHE and are not
+wire-compatible with the v0.1.0 handshake. There is no compatibility selector
+or automatic downgrade. Update both endpoints from the same v0.2.0-era source
+before expecting secure traffic to resume.
 
 For an existing installation:
 
 ```bash
 # On the AISMixer host, from the repository root:
-sudo ./update.sh
+bash ./update.sh
 
 # On the station host, from the matching repository checkout:
-sudo ./nmea_sproxy/update.sh
+bash ./nmea_sproxy/update.sh
 sudo systemctl restart nmea_sproxy
 ```
 
 The AISMixer update script restarts AISMixer. The proxy update script installs
-the current shared UDPSEC modules but deliberately does not restart singleton
-or template instances; restart each deployed proxy instance after both sides
-are ready.
+the current shared runtime modules and reloads systemd, but deliberately does
+not restart singleton, template, or manually run proxy processes; restart each
+deployed proxy after both sides are ready.
 
 Keep the existing out-of-band identity and trust setup:
 

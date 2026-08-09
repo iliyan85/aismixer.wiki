@@ -13,11 +13,11 @@ rules apply equally to `!AIVDM` and `!AIVDO`.
 
 The assembler is the authoritative owner of fragment groups.
 `PythonDataPlaneProcessor` separately owns multipart TAG context associated
-with the assembler lifecycle. The
-[Behavioural Contract](Behavioural-Contract) remains normative for exact
-observable edge cases. Campaign A ordering, duplicate, conflict, and timeout
-semantics and Campaign B limits, expiry, reset, cleanup, and statistics remain
-unchanged.
+with the assembler lifecycle. The canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+remains normative for exact observable edge cases. Campaign A ordering,
+duplicate, conflict, and timeout semantics and Campaign B limits, expiry,
+reset, cleanup, and statistics remain unchanged.
 
 ## Exact Assembly Identity
 
@@ -206,16 +206,19 @@ prove a common physical origin.
 
 ## Routing Timing
 
-The processor stage captures one immutable routing snapshot per accepted
-frame. When its table is active, orchestration calls
-`match_target_ids(frame.source_id)` once and constructs a target-only
-`ProcessingSnapshot` containing the routing generation, per-target
-deduplication mode, and ordered numeric egress IDs. When no table is active,
-the snapshot selects global deduplication and carries all numeric IDs from the
+After shared processing capacity becomes available, fan-in captures one
+immutable routing snapshot for the frame. When its table is active,
+orchestration calls `match_target_ids(frame.source_id)` once and constructs a
+target-only `ProcessingSnapshot` containing the routing generation,
+per-target deduplication mode, and ordered numeric egress IDs. The frame and
+snapshot are bound into one `ProcessingWorkItem`. When no table is active, the
+snapshot selects global deduplication and carries all numeric IDs from the
 `Forwarder` registry. `PythonDataPlaneProcessor` receives no routing table and
 performs no target-name matching. Every supported sentence parsed from the
-frame shares the same processing snapshot. Invalid legacy events and
-unsupported queue items are ignored before snapshot acquisition.
+bound frame shares the same processing snapshot. Invalid legacy events and
+unsupported queue items are ignored before processing admission and snapshot
+acquisition. A frame waiting for capacity can see a later routing update; an
+admitted work item remains fixed.
 
 For a group completed across several frames, the frame carrying the completing
 fragment supplies the target-only `ProcessingSnapshot` used for completed

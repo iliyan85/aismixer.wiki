@@ -5,39 +5,39 @@ AISMixer is a Python service for receiving, normalizing, deduplicating, tagging,
 ## Architecture at a glance
 
 ```text
-plain UDP producers   authenticated UDPSEC producers
-         \                       /
-          \                     /
-        immutable IngressFrame objects
-                    |
-           ingress input queues
-                    |
-              ingress fan-in
-                    |
-           shared processor queue
-                    |
-             processor stage
-       one target-only ProcessingSnapshot
-                    |
-       PythonDataPlaneProcessor.process()
-                    |
-          ordered OutputBatch
-                    |
-        private completion barrier
-                    |
-               egress stage
-                    |
- sequential numeric egress via send_to_ids()
+UDP / UDPSEC producers
+          |
+private bounded ingress queues
+     1024 items per input
+          |
+     ingress fan-in
+          |
+bounded processing admission
+        1024 items
+          |
+ProcessingWorkItem(IngressFrame, ProcessingSnapshot)
+          |
+one PythonDataPlaneProcessor
+          |
+      OutputBatch
+     /             \
+empty             non-empty
+  |                   |
+local completion      |
+                      |
+ bounded egress handoff
+        1 batch
+          |
+ sequential UDP egress
 ```
 
-The built-in UDP and UDPSEC producers now enqueue immutable `IngressFrame`
-objects. Ingress fan-in transports queue items unchanged. The processor stage
-coerces compatibility input and creates one immutable, target-only
-`ProcessingSnapshot` per accepted frame. That snapshot carries the routing
-generation, deduplication mode, and already resolved numeric egress target IDs.
-The stage calls the synchronous processor once. Scanning is bytes-native,
-relevant fragment and TAG metadata is parsed once, and
-`feed_parsed_outcome()` is the production assembler path.
+The built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects
+into private bounded queues. Fan-in waits for shared processing capacity and
+only then binds the exact frame to an immutable, target-only
+`ProcessingSnapshot`. A frame still waiting for capacity can therefore observe
+a newer routing generation; an admitted work item's generation and numeric
+target IDs remain fixed. Full AISMixer stage queues wait and apply
+process-local backpressure rather than dropping their queued items.
 
 UDPSEC uses authenticated ephemeral P-256 ECDHE. Each exchange derives
 independent client-to-server and server-to-client AES-256-GCM keys, installs a
@@ -55,11 +55,12 @@ sentence.
 
 See the
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
-for the cumulative Campaign C through Campaign E architecture.
+for the cumulative representation through Worker Readiness architecture.
 
 The current data plane runs in one Python process. An optional POSIX
 Unix-domain control socket lets `aismixerctl` inspect, replace, or disable the
-active routing snapshot without changing the startup configuration file.
+active routing snapshot and read process-local runtime statistics without
+changing the startup configuration file.
 
 ## Current capabilities
 
@@ -72,6 +73,8 @@ active routing snapshot without changing the startup configuration file.
 - Legacy global deduplication and broadcast forwarding.
 - Logical source-ID-to-named-target routing with target-scoped deduplication.
 - Static routing plus opt-in runtime `routing.status`, `routing.replace`, and `routing.disable`.
+- Read-only aggregate, per-input, and per-output runtime statistics.
+- One-shot and interactive `aismixerctl` operation.
 - UDP egress, ingress allow-lists, and optional outbound source-address binding.
 - `nmea_sproxy` relations from one local UDP or serial input to one UDPSEC or explicitly trusted plain UDP output.
 - A synchronous `DataPlaneProcessor` contract with immutable target-only
@@ -80,6 +83,10 @@ active routing snapshot without changing the startup configuration file.
 - Exact immutable output bytes and unified numeric egress through
   `Forwarder.send_to_ids()`.
 - Explicit ingress fan-in, processor, and egress runtime stages.
+- Completed Worker Readiness: bounded ingress, processing-admission, and
+  egress handoffs with observable process-local backpressure.
+- One explicitly owned processor instance per `main()` runtime, with a
+  synchronous reset boundary that is not an `aismixerctl` command.
 - A completion barrier that prevents later-frame processor runahead while a
   non-empty `OutputBatch` is in egress.
 - Process-local fail-fast supervision of every essential ingress and runtime-stage task.
@@ -94,18 +101,18 @@ processor, native API, ABI, or binding exists.
 
 Deduplication, multipart assembly, processor-owned multipart metadata, UDPSEC
 replay/pending/active/private-nonce state, and routing snapshots are
-process-local. Restart loses runtime routing changes and secure state; neither
-is durable or shared between processes.
+process-local. Restart loses those mutable states, runtime routing changes, and
+runtime metric counters; none is durable or shared between processes.
 
-Campaign F is the next architectural campaign. It is worker readiness within
-the current Python, single-process architecture: bounded queues and a
-backpressure policy, explicit per-instance processor-state ownership,
-lifecycle and reset semantics, routing-snapshot handoff semantics, and a
-metrics interface or boundary.
+Campaign F completed Worker Readiness within the current Python,
+single-process architecture. It established bounded and observable in-process
+boundaries that can later become worker boundaries; it did not introduce
+worker processes.
 
-Campaign F does not introduce coordinator, ingress-worker, or egress-worker
-processes, multiprocessing, IPC, cross-process supervision, native processing,
-bindings, or an ABI. Those process-separation and native-implementation tracks,
+No coordinator, ingress-worker, processor-worker, or egress-worker processes,
+multiprocessing, IPC, cross-process supervision, distributed metrics, native
+processing, bindings, or ABI exist. Those process-separation and
+native-implementation tracks,
 along with configuration reload, persistent runtime routing, additional egress
 adapters, spoof or anomaly detection, and long-term AIS storage or analytics,
 remain later work. See
@@ -133,6 +140,7 @@ remain later work. See
 - [Deduplication](Deduplication)
 - [Routing Engine](Routing-Engine)
 - [Runtime Routing Control](Runtime-Routing-Control)
+- [Runtime Observability](Runtime-Observability)
 
 ### Security, status, and evolution
 

@@ -3,10 +3,10 @@
 > Process-local TTL state is live while `age < ttl` and expires when `age >= ttl`.
 
 This is the common boundary for deduplication, multipart assembly, and current
-secure-ingress state. The
-[Behavioural Contract](Behavioural-Contract) remains normative for exact
-observable edge cases; this page explains how the owners fit together in the
-running Python service.
+secure-ingress state. The canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+remains normative for exact observable edge cases; this page explains how the
+owners fit together in the running Python service.
 
 ## Ownership at a Glance
 
@@ -35,8 +35,8 @@ still process-local and non-durable.
 Each state domain has one owner:
 
 - The long-lived `PythonDataPlaneProcessor` owns its process-local
-  `Deduplicator`, `AIVDMAssembler`, multipart TAG contexts, and processing
-  configuration.
+  `Deduplicator`, `AIVDMAssembler`, `SourceState`, multipart TAG contexts,
+  processing configuration and helpers, and processor counters.
 - Within that processor, `Deduplicator` is authoritative for retained
   logical-message observations.
 - Within that processor, `AIVDMAssembler` is authoritative for fragment groups
@@ -49,6 +49,12 @@ Each state domain has one owner:
   including IDs for unnamed legacy destinations.
 - `RoutingState` owns the active routing snapshot and generation number.
 
+Production constructs exactly one `PythonDataPlaneProcessor` inside each
+`main()` invocation and gives it to one serial processor-stage consumer. There
+is no import-time global production processor. Mutable components injected
+into that instance become lifecycle-owned by it; callers must not share or
+reset them independently.
+
 Auxiliary queues and ordering indexes support expiry or deterministic eviction;
 they do not define a second state model. In particular, the assembler does not
 own output TAG `s`, `c`, or `g`. It reports discarded `AssemblyKey` values, and
@@ -60,6 +66,35 @@ Campaign C did not add a second assembler lifecycle. Production
 string `feed_outcome()` API remains valid; both converge on the same state
 transitions. The Python assembler still materializes and stores sentence
 strings.
+
+## Processor Reset Boundary
+
+`PythonDataPlaneProcessor.reset()` is a synchronous lifecycle operation. The
+processor owner must serialize it with `process()`; the processor adds no
+locking or asynchronous start, stop, close, or worker lifecycle.
+
+A successful reset clears retained state in this defined order:
+
+1. assembler pending groups;
+2. deduplication entries;
+3. `SourceState` entries;
+4. multipart TAG `s` contexts;
+5. multipart TAG `c` contexts; and
+6. multipart TAG `g` contexts.
+
+It returns an immutable report containing the discarded counts. Reset retains
+the processor and owned-component identities, processing configuration,
+injected helpers, TTLs and capacity settings, and cumulative processor and
+component metrics. It does not drain runtime queues, alter routing or
+forwarder state, clear other runtime owners' counters, or replace the
+processor.
+
+Reset is ordered, fail-fast, and non-transactional. If a step raises, later
+owners are not reset and earlier completed changes are not rolled back. The
+current control protocol and `aismixerctl` do not expose reset. Routing
+replacement and normal shutdown do not invoke it. Exact report fields and
+failure accounting remain in the canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).
 
 ## Clock Ownership
 
@@ -179,9 +214,11 @@ The shared guarantees are:
 
 Assembler reset additionally counts the number of groups it discarded.
 Deduplicator reset clears retained keys and increments the reset-call counter
-while preserving its other cumulative counters and peak. These statistics are
-reference and regression-test surfaces; AISMixer does not currently expose
-them as a complete metrics endpoint.
+while preserving its other cumulative counters and peak. These detailed
+component-state statistics are reference and regression-test surfaces; the
+runtime statistics methods do not expose them as a complete lifecycle-state
+endpoint. Campaign F added separate queue, processor, egress-operation, and
+traffic metrics. See [Runtime Observability](Runtime-Observability).
 
 ## Routing Snapshot Lifecycle
 
@@ -195,20 +232,21 @@ Callers may supply `expected_generation`; a stale value rejects the operation
 without changing the current snapshot.
 
 After direct frames and valid legacy `IngressEvent` values cross the
-compatibility adapter, the processor stage captures one routing snapshot for
-each accepted `IngressFrame`. When its table is active, orchestration calls
-`match_target_ids(frame.source_id)` once and constructs an immutable
-`ProcessingSnapshot` containing the routing generation, per-target
-deduplication mode, and ordered numeric egress IDs. When routing is disabled,
+compatibility adapter, each fan-in reader waits for bounded processing
+capacity. A frame waiting for that permit has no routing snapshot. Once the
+permit is available, admission reads the current `RoutingState`, calls
+`match_target_ids(frame.source_id)` once when its table is active, constructs
+an immutable `ProcessingSnapshot`, and binds it with the exact frame into one
+`ProcessingWorkItem` without an intervening await. When routing is disabled,
 the processing snapshot selects global deduplication and carries all numeric
 IDs in the `Forwarder` registry. `ProcessingSnapshot` contains no
 `RoutingTable` and is not the compiled routing program.
 
-Every accepted sentence from the frame uses the same target-only processing
-view. An update during that frame affects the next accepted frame, not work
-already using the captured routing-state snapshot. Older immutable routing
-snapshots remain safe for existing readers, but `RoutingState` owns only the
-current snapshot and does not maintain durable history.
+Every accepted sentence from the bound frame uses the same target-only
+processing view. A routing update can affect a frame still waiting for
+capacity, but not an admitted work item. Older immutable routing snapshots
+remain safe for existing readers, while `RoutingState` owns only the current
+snapshot and keeps no durable history.
 
 Routing state has no TTL, capacity eviction, or lifecycle-statistics object.
 Runtime changes are neither written back to static configuration nor shared
@@ -230,6 +268,9 @@ All state in the table is in memory:
 - no multiprocessing coordinator currently distributes routing generations or
   processing state;
 - runtime routing replacement does not rewrite `config.yaml`;
+- queue, processor, egress-operation, and traffic counters are in-memory
+  lifetime values for current runtime component instances and restart from
+  zero with a new service process;
 - secure pending and active cleanup is driven by allowed traffic rather than a
   background cleanup timer.
 
@@ -239,4 +280,5 @@ not provide persistence, restoration, or distributed coordination.
 See also [Deduplication](Deduplication),
 [Multipart NMEA Assembly](Multipart-NMEA-Assembly),
 [TAG Handling](TAG-Handling), [UDPSEC Security and State](Security-Model),
-and [Runtime Routing Control](Runtime-Routing-Control).
+[Runtime Routing Control](Runtime-Routing-Control), and
+[Runtime Observability](Runtime-Observability).

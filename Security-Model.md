@@ -292,8 +292,11 @@ Each removed record has one lifecycle reason. The secure state distinguishes:
 A statistics read does not observe a clock, perform cleanup, or expose mutable
 state. An earlier snapshot does not change after later state activity.
 
-These snapshots support inspection, regression testing, and future differential
-conformance. They are not currently a complete runtime metrics-export system.
+These component-local `SecureState` snapshots support inspection, regression
+testing, and future differential conformance. The `runtime.statistics*`
+methods expose separate stage, processor, egress, and traffic metrics rather
+than this detailed secure lifecycle object. Neither interface is a persistent
+or time-series exporter.
 
 ## Cleanup, Restart, And Process Scope
 
@@ -346,12 +349,13 @@ protocol.
 
 ## Adjacent Security Boundaries
 
-### Unix Routing-Control Socket
+### Unix Runtime-Control Socket
 
-The local routing-control socket is opt-in. Filesystem ownership, group, mode,
-and parent-directory access are its current authorization boundary. There is no
-application-level control token, and generation checks prevent stale updates
-rather than authenticate users.
+The local runtime-control socket is opt-in. Routing operations and read-only
+runtime statistics share the same filesystem ownership, group, mode, and
+parent-directory authorization boundary. There is no application-level control
+token. Generation checks prevent stale routing updates; they do not
+authenticate users.
 
 ### Key And Configuration Files
 
@@ -378,10 +382,10 @@ The implemented security model does not provide or claim:
 - durable or cross-process secure state;
 - background cleanup;
 - a YAML interface for secure-state capacities;
-- a metrics exporter;
+- a persistent or push metrics exporter;
 - protection of a compromised endpoint or future sessions while an identity
   key remains compromised;
-- application-level authentication for the Unix routing-control socket.
+- application-level authentication for the Unix runtime-control socket.
 
 ## Source Documentation
 

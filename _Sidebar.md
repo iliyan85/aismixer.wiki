@@ -25,6 +25,7 @@
 - [UDPSEC Security and State](Security-Model)
 - [`nmea_sproxy` Operations](Secure-UDP-and-nmea-sproxy)
 - [Runtime Routing Control](Runtime-Routing-Control)
+- [Runtime Observability](Runtime-Observability)
 - [Network Endpoint Controls](Network-Endpoint-Controls)
 - [Operational Boundaries](Known-Limitations)
 - [Testing and Compatibility](Testing-and-Compatibility)

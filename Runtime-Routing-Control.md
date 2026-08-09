@@ -1,6 +1,8 @@
 # Runtime Routing Control
 
-Runtime routing control is an opt-in local Unix-domain control plane for inspecting, replacing, or disabling the active process-local routing snapshot.
+The opt-in local Unix-domain control plane supports routing inspection and
+mutation plus read-only process-local runtime statistics. It is not a remote
+monitoring service, and it does not persist either routing changes or metrics.
 
 It is disabled unless explicitly enabled:
 
@@ -17,7 +19,8 @@ Adding `control:` or `control.unix:` without `enabled: true` does not enable the
 
 ## Protocol
 
-The transport is a POSIX Unix-domain socket using newline-delimited JSON frames. The routing-control protocol is versioned. Current protocol version is `1`.
+The transport is a POSIX Unix-domain socket using newline-delimited JSON
+frames. The control protocol is versioned. Current protocol version is `1`.
 
 Supported methods:
 
@@ -26,8 +29,31 @@ Supported methods:
 | `routing.status` | Return generation, enabled flag, zone names, route names, and configured string target names. |
 | `routing.replace` | Compile, validate, and atomically install a candidate routing section. |
 | `routing.disable` | Atomically install a disabled routing snapshot and return to legacy broadcast mode. |
+| `runtime.statistics` | Return aggregate queue, processor, and egress-operation statistics. |
+| `runtime.statistics.inputs` | Return detailed input traffic, optionally filtered by exact input name. |
+| `runtime.statistics.outputs` | Return detailed per-target output traffic, optionally filtered by exact numeric target ID or external name. |
 
 Every request carries a `request_id`. Responses return the same ID.
+
+### Read-only statistics methods
+
+Protocol method names and CLI command spelling are separate interfaces:
+
+- `runtime.statistics` accepts no `params`. Its result contains
+  `ingress_queues`, `processing_queue`, `processor`, `egress_queue`, and
+  `egress_operations`.
+- `runtime.statistics.inputs` accepts absent or empty parameters, or exactly
+  `{ "input": <non-empty string> }`. Filtering uses exact input-name equality;
+  no match returns an empty `inputs` list.
+- `runtime.statistics.outputs` accepts absent or empty parameters, or exactly
+  one of non-negative integer `target_id` and non-empty string `name`.
+  Filtering uses exact equality; no match returns an empty `outputs` list.
+
+These methods only read the runtime statistics provider. They do not replace,
+disable, reset, or otherwise mutate routing or processing state. Conversely,
+routing status, replacement, and disable do not implicitly pull or reset
+statistics. See [Runtime Observability](Runtime-Observability) for field
+meaning and scope.
 
 ## Replacement Semantics
 
@@ -45,18 +71,24 @@ immutable routing snapshot and increment the process-local generation.
 
 The CLI does not automatically retry stale updates. Operators should fetch fresh status and intentionally retry with the current generation.
 
-Each valid queue item first reaches the accepted `IngressFrame` boundary,
-either directly or through the legacy `IngressEvent` adapter. The processor
-stage captures one routing snapshot per accepted frame and, only when its
-table is active, calls `match_target_ids(frame.source_id)` once. It then builds
-an immutable target-only `ProcessingSnapshot` from the routing generation,
-deduplication mode, and ordered numeric target IDs. The processor receives no
-routing table and performs no string-name lookup. All sentences from that
-frame keep the same target tuple. A successful replacement or disable
-operation affects the next accepted frame, while invalid compatibility events
-and unsupported queue items acquire no snapshot or routing match.
+Each valid ingress item first becomes an `IngressFrame`, either directly or
+through the legacy `IngressEvent` adapter. A fan-in reader then waits for a
+shared processing-capacity permit. Only after capacity is available does it
+read one routing snapshot, call `match_target_ids(frame.source_id)` when the
+table is active, construct the immutable target-only `ProcessingSnapshot`, and
+bind frame plus snapshot into one `ProcessingWorkItem`.
 
-See the [Behavioural Contract](Behavioural-Contract) for the exact snapshot boundary.
+The processor receives no routing table and performs no string-name lookup.
+All sentences from the bound frame keep the same target tuple. A frame still
+waiting for processing capacity has no snapshot and can therefore observe a
+successful replacement or disable at eventual admission. An already admitted
+work item retains its bound routing generation and numeric target IDs. Invalid
+compatibility events and unsupported queue items acquire no snapshot or
+routing match.
+
+See the canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+for the exact snapshot boundary.
 
 ## Process And Persistence Scope
 
@@ -68,9 +100,14 @@ available in the running process. The compiled dense numeric IDs are
 process-local and are not configuration, protocol, or stable status
 identifiers.
 
-## Installed CLI
+## `aismixerctl`
 
 The installed wrapper is `/usr/local/bin/aismixerctl`. Its default socket is `/run/aismixer/control.sock`.
+
+### One-shot mode
+
+One-shot commands are suitable for scripts and JSON-oriented operation. A
+successful command prints the validated JSON response envelope.
 
 ```bash
 aismixerctl status
@@ -85,6 +122,15 @@ aismixerctl replace \
 aismixerctl disable
 ```
 
+```bash
+aismixerctl show statistics
+aismixerctl show statistics inputs
+aismixerctl show statistics inputs udp-ingress:0:station-a
+aismixerctl show statistics outputs
+aismixerctl show statistics outputs 1
+aismixerctl show statistics outputs udp:aishub
+```
+
 Use `--socket` to override the default:
 
 ```bash
@@ -92,6 +138,44 @@ aismixerctl --socket /custom/control.sock status
 ```
 
 `replace --file` accepts either a full config containing top-level `routing:` or a direct routing section containing only `zones:` and `routes:`. `routing: null` is not a replacement request; use `disable`.
+
+For an output filter, decimal digits select the exact numeric `target_id`; any
+other non-empty value selects the exact external target name.
+
+### Interactive mode
+
+Running `aismixerctl` with no command opens the operator shell:
+
+```text
+$ sudo aismixerctl
+aismixerctl> status
+aismixerctl> show statistics
+aismixerctl> show statistics inputs
+aismixerctl> show statistics outputs
+aismixerctl> exit
+```
+
+The interactive commands are:
+
+```text
+status
+replace --file FILE [--expected-generation N]
+disable [--expected-generation N]
+show statistics
+show statistics inputs [INPUT]
+show statistics outputs [OUTPUT]
+help
+exit
+quit
+```
+
+The shell uses shell-style quoting and parsing. When a compatible line editor
+is available, it provides line editing, basic completion, and best-effort
+history under `$XDG_STATE_HOME/aismixer/aismixerctl_history`, falling back to
+`~/.local/state/aismixer/aismixerctl_history`. EOF exits cleanly. Ctrl+C while
+editing or executing returns to the prompt. Interactive and one-shot commands
+share the same request builder and dispatcher; successful statistics are
+rendered as tables in the shell rather than as raw JSON.
 
 ## Runtime Directory And Authorization
 
@@ -108,6 +192,13 @@ If AISMixer is run outside that systemd unit, provide an equivalent parent direc
 
 Filesystem ownership, group, and mode are the current authorization boundary. There is no application-level control token. A dedicated AISMixer service user/group and explicit control-socket group policy have not yet been introduced.
 
-The control protocol does not rewrite configuration files, persist a rollback history, export state statistics, or synchronize another AISMixer process.
+The control protocol does not rewrite configuration files, persist a rollback
+history or statistics, reset counters, or synchronize another AISMixer
+process. Its statistics are process-local observations, not remote monitoring
+or delivery acknowledgement.
 
-See [Architecture Overview](Architecture), [State, Lifecycle, and Limits](State-Lifecycle-and-Limits), and [Operational Boundaries](Known-Limitations).
+See [Architecture Overview](Architecture),
+[Runtime Observability](Runtime-Observability),
+[Routing Engine](Routing-Engine),
+[State, Lifecycle, and Limits](State-Lifecycle-and-Limits), and
+[Operational Boundaries](Known-Limitations).

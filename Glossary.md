@@ -27,17 +27,18 @@
 | route | Ordered declaration from one logical zone to one or more external target names. |
 | `RoutingTable` | Immutable routing table containing resolved zones and string-facing route declarations. An installed table also carries the complete compiled numeric target-only plan used by production matching. |
 | routing snapshot | One `RoutingState` view containing a generation number and either an active `RoutingTable` or disabled routing. |
-| `ProcessingSnapshot` | Immutable target-only processor view for one accepted frame: routing generation, deduplication mode, and ordered numeric egress target IDs. It contains no routing table, compiled program, transport, queue, future, or asyncio object. |
+| `ProcessingSnapshot` | Immutable target-only processor view bound after processing capacity becomes available: routing generation, deduplication mode, and ordered numeric egress target IDs. It contains no routing table, compiled program, transport, queue, future, or asyncio object. |
+| `ProcessingWorkItem` | Immutable admission-time pair of the exact `IngressFrame` and its bound `ProcessingSnapshot`. A waiting frame has no work item; an admitted work item keeps its routing view. |
 | `DataPlaneProcessor` | Synchronous protocol that processes one accepted `IngressFrame` with one `ProcessingSnapshot` and returns one ordered `OutputBatch`. |
 | `ProcessorOutput` | One fully formatted emitted sentence as exact immutable bytes plus its explicit ordered numeric target IDs. An empty target tuple is valid. |
 | `OutputBatch` | Immutable ordered processor result containing `ProcessorOutput` values. An empty batch is valid and carries no completion future, transport, queue, or other runtime state. |
 | generation | Process-local integer incremented each time routing is replaced or disabled. |
 | legacy broadcast mode | Mode used when no routing table is active; accepted output is deduplicated globally and dispatched to every configured UDP destination through its numeric registry ID. |
 | routing mode | Mode used when a routing table is active; `source_id` selects numeric egress IDs from the plan compiled from operator-facing target names. |
-| data plane | Runtime path that accepts direct or adapted ingress frames, captures one numeric target-only processing view per frame, scans bytes into parse-once sentence metadata, assembles NMEA strings, deduplicates output, constructs exact output bytes, and dispatches them through numeric egress. |
-| control plane | Optional local Unix-domain routing-control path for status, replace, and disable operations. |
+| data plane | Runtime path that accepts direct or adapted ingress frames, binds one numeric target-only processing view at bounded admission, scans bytes into parse-once sentence metadata, assembles NMEA strings, deduplicates output, constructs exact output bytes, and dispatches them through numeric egress. |
+| control plane | Optional local Unix-domain path for routing status/replacement/disable and read-only process-local runtime statistics. |
 | target-scoped deduplication | Routing-mode deduplication where each process-local numeric `EgressTargetId` has its own duplicate scope; external target names are compiled before processing. |
-| `aismixerctl` | Installed and repository-available CLI client for the optional Unix-domain routing-control socket. |
+| `aismixerctl` | Installed and repository-available one-shot CLI and interactive shell for the optional Unix-domain control socket. |
 | `AssemblyKey` | Multipart identity tuple: assembler identity, sequential ID, channel, and declared total. The fragment ordinal and TAG `g` are not fields. |
 | assembler identity | Runtime multipart source identity. Current UDP and UDPSEC adapters use the observed peer IP and port; this is separate from routing `source_id`. |
 | authoritative owner | The single component whose state determines whether an item exists and how its lifecycle changes. Auxiliary indexes are not second state models. |
@@ -45,6 +46,8 @@
 | monotonic time | Local duration clock used for deduplication, assembly, replay, session, and nonce lifecycle. It is unaffected by wall-clock adjustments. |
 | wall time | Calendar/protocol time used where an externally meaningful timestamp is required, such as UDPSEC handshake freshness or pong output. |
 | immutable statistics snapshot | Frozen point-in-time counters and sizes whose read performs no cleanup or clock observation. |
+| runtime statistics | Fresh immutable queue, processor, egress-operation, input-traffic, output-traffic, or aggregate observations. They are process-local, in-memory, pull-based, and non-durable. |
+| Worker Readiness | Campaign F's bounded, explicitly owned, observable in-process boundaries. It prepares for later process separation but does not mean worker processes exist. |
 | process-local | Owned by one running process; not automatically shared, persisted, or restored after restart. |
 | UDPSEC replay record | Bounded process-local record keyed exactly by `build_handshake_replay_key(client_auth_digest, client_signature)` after ClientHello authentication. The peer address is not part of this identity. |
 | secure session | Address-bound UDPSEC state containing authenticated station identity, separate C2S and S2C AES-GCM owners, and a private nonce set. It is either pending or active. |

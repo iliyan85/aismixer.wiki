@@ -16,8 +16,9 @@ The current suite covers:
   payload text modes, and recovery after rejected input;
 - bytes-native VDM/VDO scanning, immutable half-open spans, and
   `ParsedSentence` parse-once metadata;
-- one routing snapshot and, for an active table, one numeric
-  `match_target_ids(frame.source_id)` result per accepted frame;
+- capacity-safe processing admission, with one routing snapshot and, for an
+  active table, one numeric `match_target_ids(frame.source_id)` result per
+  admitted work item;
 - production `feed_parsed_outcome()` assembly and compatibility with the
   legacy string `feed_outcome()` API;
 - multipart ordering, duplicates, conflicts, expiry, limits, capacity, reset, and statistics;
@@ -31,7 +32,13 @@ The current suite covers:
   target-plan compilation, and target-only production matching;
 - exact immutable processor-output bytes, ordered `OutputBatch` results, and
   unified production egress through `send_to_ids()`;
-- routing-control service, protocol, Unix transport, client, and `aismixerctl`;
+- bounded ingress, processing, and egress queues, backpressure, waiter
+  accounting, and admission-time `ProcessingWorkItem` binding;
+- processor-instance ownership, ordered reset, and processor metrics;
+- runtime queue, processor, egress-operation, input-traffic, output-traffic,
+  and aggregate statistics;
+- runtime-control service, six-method protocol, Unix transport, client, and
+  one-shot/interactive `aismixerctl`;
 - endpoint ACLs and source binding;
 - AISMixer and `nmea_sproxy` lifecycle scripts; and
 - proxy serial input, UDP/UDPSEC output, liveness, and service layout.
@@ -78,8 +85,8 @@ Current high-level coverage includes:
   path;
 - one UTF-8 encoding per emitted sentence, exact CRLF-terminated bytes,
   separate multipart fragment payloads, and bytes-preserving forwarding;
-- stage orchestration, one processor call per accepted frame, complete ordered
-  output batches, and sequential egress;
+- stage orchestration, one processor call per admitted work item, complete
+  ordered output batches, and sequential egress;
 - the completion barrier, including empty local completion, non-empty batch
   ordering, and prevention of later-frame processor runahead;
 - processor and egress failure behavior without rollback, retry, or replay;
@@ -101,7 +108,11 @@ Deduplication, assembly, and secure state accept or use controllable monotonic o
 - state replacement and reset behavior; and
 - mutually exclusive removal accounting.
 
-Their frozen statistics snapshots can be compared without advancing clocks or performing cleanup. Earlier snapshots remain unchanged. These inspection surfaces support regression and future differential conformance, but no runtime metrics exporter currently exposes them.
+Their frozen statistics snapshots can be compared without advancing clocks or
+performing cleanup. Earlier snapshots remain unchanged. These detailed
+component-state surfaces support regression and future differential
+conformance; the runtime statistics methods expose separate stage, processor,
+egress, and traffic metrics rather than these internal lifecycle objects.
 
 Campaign C changed the production representation path without replacing the
 established lifecycle model: the scanner is bytes-native, while the Python

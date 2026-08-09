@@ -16,7 +16,9 @@ The current Python service implements:
 - logical zones with `include`, `union`, `intersection`, and `difference`;
 - immutable process-local routing snapshots and generations;
 - static routing plus opt-in runtime status, replace, and disable operations;
-- a versioned JSON protocol, POSIX Unix-domain transport, and `aismixerctl`;
+- a versioned JSON protocol, POSIX Unix-domain transport, and one-shot plus
+  interactive `aismixerctl`;
+- read-only aggregate, per-input, and per-output runtime statistics;
 - endpoint allow-lists and optional outbound source-address binding;
 - explicit process-local lifecycle semantics for deduplication, assembly,
   processor-owned multipart TAG context, and secure state;
@@ -55,7 +57,7 @@ Campaign E completed the numeric and byte egress foundation:
 - an immutable dense, zero-based numeric ID for every configured egress
   destination, including unnamed legacy destinations;
 - complete numeric target-only routing compilation before installation;
-- one target-only `ProcessingSnapshot` per accepted frame;
+- one target-only `ProcessingSnapshot` paired with each processed frame;
 - exact immutable bytes on every `ProcessorOutput`;
 - ordered `OutputBatch` processor results;
 - explicit numeric target IDs on every output; and
@@ -65,6 +67,22 @@ Campaign E completed the numeric and byte egress foundation:
 The non-empty-batch completion barrier and sequential output and destination
 ordering remain in force. Campaign E introduced no native implementation,
 multiprocessing, IPC, coordinator, or worker process.
+
+Campaign F completed Worker Readiness within the current process:
+
+- private bounded ingress queues (1024 items per input), shared bounded
+  processing admission (1024 items), and a one-batch egress handoff;
+- wait-based backpressure at full AISMixer stages;
+- admission-time binding of one frame and immutable processing snapshot into a
+  work item;
+- one explicitly owned `PythonDataPlaneProcessor` with synchronous reset
+  semantics;
+- immutable pull-based queue, processor, egress-operation, input-traffic, and
+  output-traffic statistics; and
+- read-only runtime statistics plus the interactive `aismixerctl` shell.
+
+This did not add coordinator or worker processes, multiprocessing, IPC,
+cross-process supervision, distributed metrics, native bindings, or an ABI.
 
 `nmea_sproxy` implements one local UDP or serial input to one UDPSEC or explicit plain UDP output. It is not a mixer or routing engine.
 
@@ -80,30 +98,16 @@ Remaining direction includes:
 - Resource closer failures are not yet aggregated. A failing closer may mask
   the primary runtime exception or prevent a later closer from running.
 
-## Campaign F — Worker Readiness
-
-Campaign F is the next architectural campaign. Its scope is:
-
-- bounded queues and a defined backpressure policy;
-- explicit per-instance processor-state ownership;
-- lifecycle and reset semantics;
-- routing-snapshot handoff semantics; and
-- a metrics interface or boundary.
-
-This work prepares the existing single-process Python architecture for possible
-later separation. Campaign F does not itself introduce coordinator,
-ingress-worker, or egress-worker processes, multiprocessing, IPC,
-cross-process supervision, native bindings, or an ABI.
-
 ## Later Process Architecture
 
 Only a later process-architecture stage may introduce:
 
 - a coordinator process;
-- dedicated ingress and egress worker processes;
+- dedicated ingress, processor, and egress worker processes;
 - cross-process lifecycle supervision and failure handling;
-- IPC and routing-snapshot distribution; and
-- worker restart and recovery policy.
+- IPC and routing-snapshot distribution;
+- worker restart and recovery policy; and
+- cross-process metrics aggregation.
 
 None of these process components is current functionality.
 
@@ -138,15 +142,15 @@ Ideas that remain unimplemented include:
 - peer-to-peer routing exchange;
 - dynamic ingress and egress adapter lifecycle;
 - geographic, MMSI, vessel, or payload-aware filtering; and
-- metrics export, richer monitoring, and health reporting beyond the Campaign F
-  interface boundary.
+- exported, persistent, or distributed monitoring and health reporting beyond
+  the current process-local runtime statistics.
 
 ## Later Native Implementation
 
-Campaigns C through E established the representation, synchronous processor,
-numeric routing, output-byte, and egress boundaries. A later native track may
-place another processor behind those contracts and add differential-conformance
-execution.
+Campaigns C through F established the representation, synchronous processor,
+numeric routing, output-byte, bounded runtime, and observable runtime
+boundaries. A later native track may place another processor behind those
+contracts and add differential-conformance execution.
 
 No native processor is implemented. No native API, ABI, language, or binding
 technology has been selected. The Python assembler still materializes sentence
@@ -162,6 +166,6 @@ explains how its tested behavior could support future differential conformance
 without claiming an implementation, interface, schedule, or performance
 result.
 
-See [Architecture Evolution](Architecture-Evolution) for Campaign A through E
+See [Architecture Evolution](Architecture-Evolution) for Campaign A through F
 history and [Operational Boundaries](Known-Limitations) for the current
 non-goals.

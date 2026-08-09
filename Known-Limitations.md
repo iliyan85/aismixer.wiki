@@ -10,15 +10,17 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 | AISMixer egress | Implemented | UDP only |
 | Data representation | Implemented | Immutable `IngressFrame`, bytes-native scanning, parse-once `ParsedSentence`, string-based Python assembly, and exact immutable processor-output bytes |
 | Synchronous processor boundary | Implemented | `DataPlaneProcessor.process(frame, snapshot)` returns one ordered `OutputBatch`; `PythonDataPlaneProcessor` is the sole production/reference processor |
-| Runtime stages | Implemented | Single-process ingress fan-in, processor, and sequential numeric egress through `send_to_ids()` with a completion barrier |
+| Runtime stages | Implemented | Single-process bounded ingress, processing admission, and one-batch egress handoff; sequential numeric egress through `send_to_ids()` with a completion barrier |
 | Runtime task supervision | Implemented | Process-local fail-fast supervision of essential UDP, UDPSEC, fan-in, processor, and egress tasks |
 | Logical routing | Implemented | Operator-facing named UDP targets; compiled dense numeric target IDs in the production path |
-| Runtime routing control | Implemented, opt-in | POSIX Unix-domain socket only |
+| Runtime control | Implemented, opt-in | POSIX Unix-domain socket for routing operations and read-only runtime statistics |
+| `aismixerctl` | Implemented | One-shot JSON-oriented operation and an interactive routing/statistics shell |
+| Runtime observability | Implemented | Immutable pull-based queue, processor, egress-operation, input-traffic, and output-traffic snapshots; process-local and non-durable |
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
 | Assembly fragment/group limits | Python state-object options | Defaults and service wiring are `None`; not YAML settings |
 | Secure replay/pending/active/nonce limits | Implemented hard bounds | Separate code defaults; process-local and not YAML tuning keys |
-| Campaign F worker readiness | Next architectural campaign | Bounded queues/backpressure, processor-instance ownership, lifecycle/reset, snapshot handoff, and a metrics boundary; no actual worker architecture |
-| Coordinator/workers and IPC | Later direction | No coordinator or dedicated ingress/egress worker processes, cross-process supervision, or IPC |
+| Campaign F Worker Readiness | Implemented | Bounded queues/backpressure, processor-instance ownership and reset, admission-time snapshot handoff, runtime metrics, and operator statistics; no worker processes |
+| Coordinator/workers and IPC | Later direction | No coordinator or dedicated ingress/processor/egress worker processes, cross-process supervision, or IPC |
 | Native processor | Future possibility only | The Python-side processor contract exists; no native API, ABI, binding, or implementation exists |
 
 ## Data and processing
@@ -43,6 +45,16 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 
 All contract-relevant runtime state is in memory and process-local.
 
+- AISMixer runtime-stage queues are bounded by item count: 1024 items for each
+  input, 1024 admitted processing work items, and one egress batch. Full stages
+  wait; there is no AISMixer stage-level drop-on-full policy.
+- Private input queues isolate queued backlog capacity, not fairness. A fan-in
+  reader may hold one frame outside queue depth while waiting for shared
+  processing capacity.
+- Queue backpressure does not make UDP reliable or queued work durable.
+  Fail-fast termination does not replay admitted or queued work.
+- The `nmea_sproxy` serial-input queue is a separate component with its own
+  overflow policy; AISMixer's stage-queue policy does not apply to it.
 - Deduplication entries are not durable or shared. The running service constructs `Deduplicator()` with `max_entries=None`, so that state has no capacity bound through the current service wiring.
 - Multipart assembly and processor-owned TAG context are not durable or shared. The running service constructs `AIVDMAssembler()` with `max_fragments_per_group=None` and `max_pending_groups=None`.
 - Those three optional limits are constructor arguments for Python reference objects, not operator-configurable YAML keys.
@@ -50,7 +62,9 @@ All contract-relevant runtime state is in memory and process-local.
   session owner's private accepted-nonce records are hard-bounded, but remain
   process-local and non-durable.
 - Secure cleanup is traffic-driven; there is no background cleanup timer.
-- Restart discards secure state, pending multipart groups, deduplication history, processor-owned multipart TAG context, and runtime routing changes.
+- Restart discards secure state, pending multipart groups, deduplication
+  history, `SourceState` entries, processor-owned multipart TAG context,
+  runtime routing changes, and runtime metric counters.
 
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Security and State](Security-Model).
 
@@ -68,19 +82,20 @@ See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Secur
 - This supervision supplies process-local termination and cleanup only. It
   provides no automatic task restart, delivery retry, or durable recovery.
 - There is no multiprocessing coordinator.
-- There are no dedicated ingress or egress worker processes.
+- There are no dedicated ingress, processor, or egress worker processes.
 - There is no cross-process supervision or worker restart/recovery policy.
 - There is no cross-process state sharing or IPC routing-snapshot distribution.
 - There is no retained runtime routing rollback history.
 - There is no distributed or peer-to-peer routing exchange.
 
-One accepted `IngressFrame`, direct or adapted from a valid legacy
-`IngressEvent`, keeps one immutable target-only `ProcessingSnapshot`. A source
-match against `frame.source_id` occurs through the compiled numeric routing
-plan only when the captured table is active; the processor receives the
-generation, deduplication mode, and resolved numeric target IDs rather than the
-table. A table update applies to the next accepted frame, not the frame already
-in progress.
+After processing capacity becomes available, fan-in binds the exact
+`IngressFrame` and one immutable target-only `ProcessingSnapshot` into a
+`ProcessingWorkItem`. A source match against `frame.source_id` occurs through
+the compiled numeric routing plan only when the captured table is active; the
+processor receives the generation, deduplication mode, and resolved numeric
+target IDs rather than the table. A frame waiting for processing capacity has
+no captured routing state and may see an update. An admitted work item keeps
+its bound snapshot.
 
 ## Control plane and authorization
 
@@ -91,6 +106,13 @@ in progress.
 - `expected_generation` prevents stale writes; it is not authentication.
 - `aismixerctl` does not automatically retry a stale update.
 - Runtime state is process-local, so controlling one process does not update another.
+- Runtime statistics methods are read-only and do not reset counters or mutate
+  routing or processor state. Routing operations do not implicitly pull or
+  reset statistics.
+- Statistics are current gauges and lifetime counters for in-memory component
+  instances, not persistent history or a transactionally atomic global view.
+- There is no push exporter, time-series store, rate calculation, remote
+  monitoring service, or distributed metrics aggregation.
 
 ## Deployment
 
@@ -102,7 +124,8 @@ in progress.
   that is separate from process-local asyncio task supervision.
 - Resource closer failures are not yet aggregated. A failing closer may mask
   the primary runtime exception or prevent a later closer from running.
-- Debug output is not a tamper-resistant audit trail or a metrics system.
+- Debug output is not a tamper-resistant audit trail and is not a substitute
+  for the read-only runtime statistics interface.
 - The project has not declared a formally supported stable release line; security fixes currently target `main`.
 
 ## Security and identity
@@ -135,8 +158,9 @@ in progress.
   sole production/reference `PythonDataPlaneProcessor` now exist.
 - No native processor exists.
 - No native API or ABI, C or C++ API, or binding technology is defined.
-- Campaigns C through E established representation and processing boundaries,
-  not a benchmark, throughput, latency, memory, or other performance claim.
+- Campaigns C through F established representation, processing, and
+  worker-ready runtime boundaries, not a benchmark, throughput, latency,
+  memory, or other performance claim.
 - Scanning is bytes-native, but the Python assembler materializes and stores
   sentence strings. Each `ProcessorOutput.message` is exact immutable bytes.
 - End-to-end zero-copy processing is not claimed.
@@ -145,14 +169,16 @@ See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
 ## Future direction
 
-The next campaign is Campaign F worker readiness: bounded queues and
-backpressure policy, explicit per-instance processor-state ownership, lifecycle
-and reset semantics, routing-snapshot handoff semantics, and a metrics
-interface or boundary. It does not add coordinator or worker processes,
-multiprocessing, IPC, cross-process supervision, native bindings, or an ABI.
+Campaign F Worker Readiness is implemented, but it remains entirely
+in-process. Future process architecture may add a coordinator, dedicated
+ingress, processor, and egress workers, IPC, cross-process supervision,
+restart/recovery policy, and metrics aggregation. None exists today. A later
+native track may add a processor and bindings behind the current contract; no
+native API, ABI, or implementation exists.
 
 The [Roadmap](https://github.com/iliyan85/aismixer/blob/main/ROADMAP.md)
-separates that preparation from later process architecture, later native
-implementation, routing-state operations, richer observability, additional
-adapters, and maritime security or data-quality research. It assigns no dates
-and does not make those items current functionality.
+separates the implemented preparation from later process architecture, later
+native implementation, routing-state operations, exported or persistent
+observability, additional adapters, and maritime security or data-quality
+research. It assigns no dates and does not make those items current
+functionality.

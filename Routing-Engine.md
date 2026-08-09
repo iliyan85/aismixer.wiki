@@ -52,12 +52,13 @@ failure leave the active routing snapshot unchanged.
 Built-in UDP and UDPSEC producers supply immutable `IngressFrame` objects.
 Legacy `IngressEvent` remains supported through one compatibility adapter when
 its `raw_line` satisfies `isinstance(raw_line, str)`. Invalid compatibility
-events and unsupported queue-item types are ignored before any routing snapshot
-or match.
+events and unsupported queue-item types are ignored before processing
+admission, routing-snapshot acquisition, or matching.
 
-When routing state is present, the processor stage captures one immutable
-routing-state snapshot for each accepted frame before processor invocation. If
-that snapshot contains an active table, orchestration calls
+When routing state is present, each fan-in reader first waits for shared
+processing capacity. After capacity becomes available, admission captures one
+immutable routing-state snapshot for the frame. If that snapshot contains an
+active table, orchestration calls
 `match_target_ids(frame.source_id)` exactly once. Production matching uses the
 compiled source sets and numeric targets; it performs no target-name lookup and
 returns no route names. Every accepted `!AIVDM` and `!AIVDO` sentence extracted
@@ -70,11 +71,14 @@ It receives no `RoutingTable`, and the snapshot is not itself the compiled
 routing program. The descriptive `RoutingTable.match()` compatibility API
 remains string-facing; it is not the production hot path.
 
-A concurrent routing replacement affects the next accepted frame to reach this
-boundary, not a frame already being processed. Absent routing state, or a
-disabled snapshot with no table, selects legacy broadcast mode and global
-deduplication through a `GLOBAL` processor snapshot containing all numeric
-destination IDs. See the [Behavioural Contract](Behavioural-Contract) and
+A frame still waiting for processing capacity has no captured routing state,
+so a concurrent routing replacement can affect it. Admission binds the frame
+and resolved snapshot into one immutable `ProcessingWorkItem`; an admitted
+item remains fixed. Absent routing state, or a disabled snapshot with no table,
+selects legacy broadcast mode and global deduplication through a `GLOBAL`
+processor snapshot containing all numeric destination IDs. See the
+[canonical behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+and
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
 for the exact compatibility and snapshot boundaries.
 

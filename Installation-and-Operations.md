@@ -70,9 +70,9 @@ python3 aismixer.py
 Installed service workflow:
 
 ```bash
-./install.sh
-systemctl start aismixer
-systemctl status aismixer
+bash ./install.sh
+sudo systemctl start aismixer
+sudo systemctl status aismixer
 ```
 
 The optional runtime control socket remains disabled unless `control.unix.enabled: true` is configured. See [Runtime Routing Control](Runtime-Routing-Control).
@@ -113,9 +113,10 @@ Template instances read:
 - enables only the singleton service;
 - starts no services automatically.
 
-`nmea_sproxy/update.sh` refreshes runtime, shared UDPSEC modules, and unit
-files, leaves `/etc/nmea_sproxy` untouched, and does not restart singleton or
-template instances automatically.
+`nmea_sproxy/update.sh` refreshes runtime, shared network-policy and UDPSEC
+modules, and unit files; reloads systemd; leaves `/etc/nmea_sproxy` untouched;
+and does not restart singleton or template instances automatically. Manually
+run proxy processes are likewise not restarted.
 
 `nmea_sproxy/uninstall.sh` stops/disables services, removes runtime and unit files, and preserves `/etc/nmea_sproxy` by default. Use `--purge-config` to remove configuration and keys.
 
@@ -124,8 +125,7 @@ The repository-managed proxy units likewise do not set `User=`, `Group=`, or `Dy
 ## Coordinated UDPSEC Cutover
 
 Authenticated ephemeral P-256 ECDHE UDPSEC is an atomic endpoint cutover. The
-former and current handshake implementations are intentionally not
-interoperable.
+v0.2.0 wire handshake is intentionally incompatible with v0.1.0.
 Deploy or update both AISMixer and `nmea_sproxy` before expecting the secure
 relation to operate; a rolling interval with one old endpoint and one current
 endpoint has no compatibility path.
@@ -137,8 +137,8 @@ is therefore:
 1. plan a secure-ingress interruption;
 2. deploy the matching current AISMixer and proxy runtime files;
 3. let the AISMixer update complete its restart;
-4. explicitly restart every affected `nmea_sproxy` singleton or template
-   instance; and
+4. explicitly restart every affected `nmea_sproxy` singleton, template, or
+   manually run process; and
 5. verify a confirmed session and accepted secure data.
 
 Normal install and update operations preserve the existing long-term identity
@@ -155,6 +155,8 @@ configured trusted-deployment choice, not a UDPSEC recovery mechanism.
 - Neither installer creates durable processing state.
 - Runtime routing and UDPSEC replay, pending, active, and private nonce state
   are lost at restart.
+- Runtime queue, processor, egress-operation, and traffic counters are
+  process-local and restart from zero with a new service process.
 - The control socket is opt-in, POSIX-only, and authorized by filesystem permissions.
 - Install/update do not make the optional deduplication or assembler capacities YAML-configurable.
 

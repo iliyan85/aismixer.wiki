@@ -6,8 +6,9 @@ replay history.
 
 AISMixer applies the decision after any required multipart assembly and before
 outbound TAG rendering and UDP dispatch. Both `!AIVDM` and `!AIVDO` use this
-same path. The [Behavioural Contract](Behavioural-Contract) is normative for
-exact observable edge cases.
+same path. The canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+is normative for exact observable edge cases.
 
 ## Authoritative State
 
@@ -70,11 +71,14 @@ Ingress `source_id` is not an additional deduplication dimension: two ingress
 sources routed to the same external target name share its compiled numeric
 scope.
 
-The processor stage captures one routing snapshot for the accepted
-`IngressFrame`, calls `match_target_ids(frame.source_id)` once when its table
-is active, and places the resulting ordered numeric tuple in
-`ProcessingSnapshot`. All accepted sentences from the frame share that tuple;
-`PythonDataPlaneProcessor` and `Deduplicator` perform no target-name lookup.
+After shared processing capacity becomes available, fan-in captures one
+routing snapshot for the `IngressFrame`, calls
+`match_target_ids(frame.source_id)` once when its table is active, and binds
+the resulting ordered numeric tuple in a `ProcessingSnapshot`. It then binds
+the frame and snapshot into one `ProcessingWorkItem`. All accepted sentences
+from the frame share that tuple;
+`PythonDataPlaneProcessor` and `Deduplicator` perform no target-name lookup. A
+waiting frame has no snapshot; an admitted work item keeps its tuple.
 
 When per-target routing matches no target, no global deduplication admission
 occurs, the output builder is not invoked, and the processor returns an empty
@@ -135,9 +139,11 @@ One `accepted` or `duplicates` decision counter advances per `is_unique()`
 call. Reading statistics neither calls the clock nor performs cleanup, and an
 earlier snapshot remains unchanged.
 
-These statistics are available on the Python state object for inspection and
-regression testing. They are not currently a metrics-export subsystem or an
-`aismixerctl` operation.
+These detailed lifecycle statistics are available on the Python state object
+for inspection and regression testing. They are not directly exposed by the
+runtime statistics methods or `aismixerctl`; Campaign F's operator surface
+reports separate processor and runtime metrics. See
+[Runtime Observability](Runtime-Observability).
 
 ## Dispatch Boundary
 

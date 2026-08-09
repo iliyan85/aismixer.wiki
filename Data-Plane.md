@@ -1,23 +1,28 @@
 # Processing and Routing Model
 
-This page follows one accepted `IngressFrame` through the current Python data
-plane. The [Architecture Overview](Architecture) describes component
+This page follows one ingress-admitted `IngressFrame` through bounded
+processing admission and the current Python data plane. The
+[Architecture Overview](Architecture) describes component
 ownership, the
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
-explains the cumulative Campaign C through Campaign E boundaries, and the
+explains the cumulative representation through Worker Readiness boundaries,
+and the
 [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
 is normative for exact observable edge cases.
 
 ## Frame sequence
 
 ```text
-ingress fan-in into the shared processor queue
+private bounded ingress queue
     |
-compatibility coercion: direct IngressFrame or one legacy IngressEvent adapter
+fan-in compatibility coercion
     |
-acquire exactly one immutable ProcessingSnapshot
+wait for bounded processing capacity
     |
-call DataPlaneProcessor.process(frame, snapshot) exactly once
+capacity permit -> acquire routing state -> bind
+ProcessingWorkItem(frame, ProcessingSnapshot)
+    |
+serial processor stage calls process(frame, snapshot) once
     |
 PythonDataPlaneProcessor scans, parses, assembles, and deduplicates
     |
@@ -26,6 +31,8 @@ with exact bytes and numeric target IDs
         /                         \
 empty batch                   non-empty batch
 completes locally                |
+                    bounded egress handoff (1 batch)
+                                |
                        private completion barrier
                                 |
               sequential numeric egress through
@@ -34,41 +41,57 @@ completes locally                |
 
 ## Frame boundary
 
-Built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects, and
-ingress fan-in transports queue items unchanged from the producers' input
-queues into one shared processor queue. Fan-in performs no compatibility
-coercion, routing, scanning, parsing, assembly, deduplication, or sending.
-The processor stage accepts a direct frame by object identity.
+Built-in UDP and UDPSEC producers enqueue immutable `IngressFrame` objects into
+private queues with a default capacity of 1024 items each. Fan-in accepts a
+direct frame by object identity or performs the one legacy compatibility
+conversion, then seeks admission to the shared bounded processing queue.
+Fan-in performs no scanning, parsing, assembly, deduplication, or sending.
+
+Private queues isolate each input's queued backlog capacity, not scheduling
+fairness. A reader can dequeue and hold one supported frame while it waits for
+processing capacity, so ingress queue depth does not include all in-flight
+work. All runtime-stage capacities count items rather than payload bytes. Full
+AISMixer stage queues wait and apply backpressure; they have no drop-on-full
+policy. This does not make UDP reliable, make queued work durable, or replay it
+after fail-fast termination. The separate `nmea_sproxy` serial queue has its
+own overflow policy.
 
 Legacy `IngressEvent` remains supported through one adapter when `raw_line` is
 a `str`, including a subclass. A non-string compatibility payload and any
-unsupported queue item are ignored before routing-snapshot acquisition or
-processor invocation; later items continue normally. After adaptation there is
-only one processing pipeline.
+unsupported queue item are ignored before processing admission,
+routing-snapshot acquisition, or processor invocation; later items continue
+normally. After adaptation there is only one processing pipeline.
 
-An accepted frame can contain zero, one, or several supported AIS sentences.
-With routing enabled, even an empty frame or one containing no accepted
-sentence acquires its frame-level snapshot and match and receives one
-processor call, then returns an empty `OutputBatch` that completes locally.
+An ingress-admitted frame can contain zero, one, or several supported AIS
+sentences. Once it is processing-admitted, even an empty frame or one
+containing no accepted sentence has a bound frame-level snapshot and match and
+receives one processor call, then returns an empty `OutputBatch` that completes
+locally.
 
 ## One routing decision per frame
 
-When `RoutingState` is supplied, the processor stage captures one immutable
-routing-state snapshot for the accepted frame. It resolves the complete
-processor view before invoking the processor:
+The shared processing-admission capacity defaults to 1024 items. A fan-in
+reader first reserves a capacity permit. Only after that permit is available
+does its synchronous work-item factory resolve the complete processor view:
 
-1. If the routing-state snapshot contains a table, orchestration calls
-   `match_target_ids(frame.source_id)` once.
-2. It constructs `ProcessingSnapshot` from the generation,
-   `DeduplicationMode.PER_TARGET`, and the ordered numeric target tuple.
-3. All extracted sentences reuse that target-only processor view.
-4. A concurrent `routing.replace` or `routing.disable` affects a later accepted
-   frame.
+1. Read the current routing-state snapshot.
+2. If its table is active, call `match_target_ids(frame.source_id)` once and
+   construct a `PER_TARGET` `ProcessingSnapshot` with those ordered numeric
+   IDs. Otherwise, construct a `GLOBAL` snapshot containing all numeric
+   forwarder IDs.
+3. Bind the exact frame and snapshot into one immutable `ProcessingWorkItem`
+   and immediately insert it.
 
-An invalid compatibility event or unsupported queue item acquires no snapshot.
-A missing routing state produces generation `0`. That and a routing-state
-snapshot with `table=None` produce a `GLOBAL` `ProcessingSnapshot` containing
-all numeric forwarder IDs and perform no route match.
+All extracted sentences later reuse that target-only processor view.
+
+There is no asynchronous suspension point between snapshot construction and
+insertion. A frame waiting for capacity has no captured routing state, so a
+concurrent `routing.replace` or `routing.disable` may affect it. Once admitted,
+the work item's snapshot remains fixed. An invalid compatibility event or
+unsupported queue item acquires no snapshot. A missing routing state produces
+generation `0`. That and a routing-state snapshot with `table=None` produce a
+`GLOBAL` `ProcessingSnapshot` containing all numeric forwarder IDs and perform
+no route match.
 
 `ProcessingSnapshot` is not the routing-state snapshot or compiled routing
 program. It contains only `routing_generation`, `deduplication_mode`, and
@@ -86,6 +109,12 @@ assembler key        -> multipart correlation
 ```
 
 See [Routing Engine](Routing-Engine) for logical zones, route order, and canonical IDs.
+
+The processing permit is released when the processor stage dequeues the work
+item, before `process()` begins. Queue depth therefore counts admitted queued
+work, not the active processor call. Later work may be admitted and already
+carry a fixed snapshot while the processor is waiting for an earlier batch's
+egress completion.
 
 ## Scanning, parsing, and multipart timing
 
@@ -128,7 +157,7 @@ Ingress TAG metadata is not part of either deduplication key.
 |---|---|---|
 | Active routing-state table | None | Immutable table with a compiled numeric target-only plan |
 | Processor mode | `GLOBAL` | `PER_TARGET` |
-| Target resolution | All dense numeric forwarder IDs | One `match_target_ids(frame.source_id)` call per frame |
+| Target resolution | All dense numeric forwarder IDs | One `match_target_ids(frame.source_id)` call per processing-admitted frame |
 | Dedup scope | One global scope | One independent scope per numeric target ID |
 | Egress IDs | All configured UDP destinations | Numeric IDs compiled from matched external target names |
 | Unnamed forwarder | Has a numeric ID and participates | Has no external name and cannot be a route target |
@@ -169,9 +198,11 @@ never concatenated into one network payload.
 
 An empty `OutputBatch` requires no egress handoff and completes locally. For a
 non-empty batch, the processor stage places one private envelope on the egress
-queue and awaits its completion `Future`. Removing the envelope from the queue
-is not completion: the processor stage does not consume the next ingress item
-until egress has successfully dispatched the batch's final output.
+queue, whose capacity is one batch, and awaits its completion `Future`.
+Removing the envelope from the queue is not completion: the processor stage
+does not begin processing the next admitted work item until egress has
+successfully completed the batch's final awaited local dispatch. Later work
+may already be admitted and retain a bound snapshot.
 
 The egress stage visits outputs sequentially in stored order and calls only
 `Forwarder.send_to_ids(output.target_ids, output.message)`. The forwarder then
@@ -236,4 +267,5 @@ automatic service restart, retry, replay, or durable recovery.
 - [Deduplication](Deduplication)
 - [Routing Engine](Routing-Engine)
 - [Runtime Routing Control](Runtime-Routing-Control)
+- [Runtime Observability](Runtime-Observability)
 - [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)

@@ -34,6 +34,12 @@ UDPSEC handshake-replay, pending-session, active-session, and private
 per-session nonce capacities are hard production defaults in `SecureState`;
 they are also not operator YAML tuning keys.
 
+The deployed AISMixer runtime likewise uses code-level queue defaults rather
+than YAML settings: 1024 items for each private ingress queue, 1024 items for
+shared processing admission, and one batch for the egress handoff. These are
+item capacities, not byte limits. See [Architecture Overview](Architecture)
+and [Runtime Observability](Runtime-Observability).
+
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) before embedding these objects programmatically.
 
 ## TAG c Preservation
@@ -42,7 +48,9 @@ Valid ingress TAG `c` values are non-empty and digit-only. When `c_preserve_ingr
 
 For a multipart group, AISMixer selects the numerically minimum valid TAG `c` observed during the live assembler generation, independently of arrival order and completion ordinal. Multipart `c:0` is preserved as `0`. When preservation is disabled or no valid value is available, output uses server time. The single/multipart `c:0` difference is intentional compatibility behavior.
 
-See [TAG Handling](TAG-Handling) and the [Behavioural Contract](Behavioural-Contract) for the exact rules.
+See [TAG Handling](TAG-Handling) and the canonical
+[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+for the exact rules.
 
 ## UDP Inputs
 
@@ -199,8 +207,8 @@ current handshake cutover.
 
 ## UDPSEC Endpoint Compatibility
 
-Deploy the current AISMixer secure listener and current `nmea_sproxy` together.
-The former and current handshake formats are intentionally not interoperable,
+Deploy the v0.2.0 AISMixer secure listener and `nmea_sproxy` together. Its
+authenticated ECDHE wire handshake is intentionally incompatible with v0.1.0,
 and there is no compatibility mode, negotiation switch, or automatic
 downgrade. Ordinary listener, proxy, identity-key, and trusted-key settings
 remain as documented; there is no new protocol-selection setting.
