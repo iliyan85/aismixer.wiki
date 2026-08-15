@@ -77,6 +77,8 @@ changing the startup configuration file.
 - One-shot and interactive `aismixerctl` operation.
 - UDP egress, ingress allow-lists, and optional outbound source-address binding.
 - `nmea_sproxy` relations from one local UDP or serial input to one UDPSEC or explicitly trusted plain UDP output.
+- Signed OpenWrt 25.12 x86_64 APK v3 packages with procd integration for
+  AISMixer and the singleton `nmea_sproxy` service.
 - A synchronous `DataPlaneProcessor` contract with immutable target-only
   snapshots and ordered `OutputBatch` results.
 - Compiled numeric target-only routing with process-local dense egress IDs.
@@ -126,6 +128,7 @@ remain later work. See
 
 - [Quick Start](Quick-Start)
 - [Installation and Operations](Installation-and-Operations)
+- [OpenWrt Deployment](OpenWrt-Deployment)
 - [Configuration and Examples](Configuration)
 - [Inputs and Outputs](Inputs-and-Outputs)
 

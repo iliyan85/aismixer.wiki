@@ -362,8 +362,10 @@ authenticate users.
 Station private keys remain on their stations. AISMixer stores authorized
 station public keys and its server private key. Operators must protect private
 keys and deployment configuration with restrictive ownership and permissions.
-The installed services do not yet define a dedicated `User=`, `Group=`, or
-`DynamicUser=` account.
+The conventional-Linux systemd units do not yet define a dedicated `User=`,
+`Group=`, or `DynamicUser=` account. The OpenWrt R2 init scripts likewise do
+not select an alternate procd user; see
+[OpenWrt Deployment](OpenWrt-Deployment).
 
 ## Current Non-Claims
 

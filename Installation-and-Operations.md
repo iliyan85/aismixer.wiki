@@ -1,6 +1,8 @@
 # Installation and Operations
 
-This page documents the installed layout and lifecycle behavior for AISMixer and `nmea_sproxy`.
+This page documents the conventional-Linux installed layout and systemd
+lifecycle behavior for AISMixer and `nmea_sproxy`. OpenWrt 25.12 uses APK
+packages and procd; see [OpenWrt Deployment](OpenWrt-Deployment).
 
 ## AISMixer Layout
 

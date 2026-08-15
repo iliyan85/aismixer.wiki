@@ -59,7 +59,8 @@ Semantics:
 
 ## nmea_sproxy Local Ingress
 
-For the legacy local UDP input, `nmea_sproxy` supports top-level `allow_from`:
+For the backward-compatible top-level UDP input form, `nmea_sproxy` supports
+top-level `allow_from`:
 
 ```yaml
 listen_ip: "::"
@@ -71,7 +72,8 @@ allow_from:
 
 The semantics match AISMixer ingress ACLs: omitted means unrestricted, empty list denies all, entries must be literal IP addresses or CIDR networks, and malformed entries fail startup validation.
 
-`allow_from` applies only to the legacy local UDP input. It is rejected when `input.type: serial` is configured.
+Top-level `allow_from` applies only to the backward-compatible top-level UDP
+input form. It is rejected when `input.type: serial` is configured.
 
 ## nmea_sproxy Egress Source Binding
 

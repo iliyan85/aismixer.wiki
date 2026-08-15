@@ -25,8 +25,11 @@ The current Python service implements:
 - independent C2S/S2C UDPSEC traffic keys with encrypted sequence-zero
   pending-session confirmation;
 - hard-bounded UDPSEC handshake replay, pending-session, active-session, and
-  private per-session nonce state; and
-- repository-managed systemd and lifecycle-script support.
+  private per-session nonce state;
+- repository-managed conventional-Linux systemd and lifecycle-script support;
+- signed OpenWrt 25.12 x86_64 APK packages with procd integration for
+  AISMixer and the singleton `nmea_sproxy` service. See
+  [OpenWrt Deployment](OpenWrt-Deployment).
 
 Campaign C completed the current data-representation foundation:
 
@@ -88,7 +91,10 @@ cross-process supervision, distributed metrics, native bindings, or an ABI.
 
 ## Operational deployment hardening
 
-The installed baseline provisions `/run/aismixer` with systemd and installs the global `aismixerctl` wrapper.
+The conventional-Linux installed baseline provisions `/run/aismixer` with
+systemd and installs the global `/usr/local/bin/aismixerctl` wrapper. OpenWrt
+uses its APK/procd layout and installs `/usr/bin/aismixerctl` as documented in
+[OpenWrt Deployment](OpenWrt-Deployment).
 
 Remaining direction includes:
 

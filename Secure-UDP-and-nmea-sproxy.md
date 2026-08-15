@@ -18,9 +18,10 @@ One `nmea_sproxy` process represents exactly one relation:
 one local input (UDP or serial) -> one network output (UDPSEC or UDP)
 ```
 
-Run separate processes or systemd template instances for separate local inputs
-or destinations. A process does not combine inputs or fan out to several
-outputs.
+On conventional Linux, run separate processes or systemd template instances
+for separate local inputs or destinations. OpenWrt R2 instead provides one
+singleton procd service; see [OpenWrt Deployment](OpenWrt-Deployment). A
+process does not combine inputs or fan out to several outputs.
 
 `nmea_sproxy` scans supported local input for literal `!AIVDM` and `!AIVDO`
 sentences and forwards each extracted sentence separately. It forwards the NMEA
@@ -31,7 +32,8 @@ fan-out.
 
 Current local input modes are:
 
-- legacy local UDP input with `listen_ip` and `listen_port`;
+- UDP input through the backward-compatible top-level `listen_ip` and
+  `listen_port` form;
 - physical serial or USB virtual COM input with `input.type: serial`.
 
 Current output modes are:
@@ -407,7 +409,7 @@ AISMixer public key.
 
 ## Local input examples
 
-Legacy UDP input:
+Backward-compatible top-level UDP input:
 
 ```yaml
 listen_ip: "::"
@@ -480,6 +482,10 @@ The identity-key files, out-of-band trust configuration, relation settings,
 secure listener settings, and ordinary liveness settings remain usable.
 Normal AISMixer and `nmea_sproxy` lifecycle operations preserve operator
 configuration and keys. No automatic downgrade occurs.
+
+The remainder of this deployment subsection describes the conventional-Linux
+systemd installation. For the APK layout and singleton procd service, see
+[OpenWrt Deployment](OpenWrt-Deployment).
 
 The `nmea_sproxy` installer and updater deploy the shared
 `core/network_policy.py`, `core/udpsec_crypto.py`, and
@@ -564,6 +570,7 @@ ingress.
 - [UDPSEC Security and State](Security-Model)
 - [Network Endpoint Controls](Network-Endpoint-Controls)
 - [Installation and Operations](Installation-and-Operations)
+- [OpenWrt Deployment](OpenWrt-Deployment)
 - [AISMixer security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md)
 - [Behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
 - [Full `nmea_sproxy` operator guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)

@@ -1,6 +1,9 @@
 # Quick Start
 
-This page shows the two current AISMixer workflows: running from a repository checkout and running the installed systemd service. Docker installation is not current project functionality and is not documented here.
+This page shows the repository-checkout and conventional-Linux systemd
+workflows. For the native OpenWrt 25.12 APK/procd workflow, see
+[OpenWrt Deployment](OpenWrt-Deployment). Docker installation is not current
+project functionality and is not documented here.
 
 ## Repository Mode
 

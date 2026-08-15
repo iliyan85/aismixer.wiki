@@ -4,6 +4,7 @@
 
 - [Quick Start](Quick-Start)
 - [Installation and Operations](Installation-and-Operations)
+- [OpenWrt Deployment](OpenWrt-Deployment)
 - [Configuration and Examples](Configuration)
 - [Inputs and Outputs](Inputs-and-Outputs)
 

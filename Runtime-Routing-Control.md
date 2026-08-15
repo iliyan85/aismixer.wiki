@@ -102,7 +102,10 @@ identifiers.
 
 ## `aismixerctl`
 
-The installed wrapper is `/usr/local/bin/aismixerctl`. Its default socket is `/run/aismixer/control.sock`.
+The conventional-Linux installer places the wrapper at
+`/usr/local/bin/aismixerctl`; the OpenWrt package installs it as
+`/usr/bin/aismixerctl`. Both use `/run/aismixer/control.sock` as the default
+socket.
 
 ### One-shot mode
 
@@ -187,6 +190,9 @@ RuntimeDirectoryMode=0755
 ```
 
 When the installed systemd service starts, systemd creates `/run/aismixer` before AISMixer starts. systemd removes that runtime directory after the service stops. `/run/aismixer` is temporary runtime state, not persistent configuration.
+
+On OpenWrt, `/etc/init.d/aismixer` prepares `/run/aismixer` before registering
+the service with procd. See [OpenWrt Deployment](OpenWrt-Deployment).
 
 If AISMixer is run outside that systemd unit, provide an equivalent parent directory for the configured socket path.
 
