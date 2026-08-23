@@ -1,7 +1,7 @@
 # Routing Engine
 
-AISMixer routing maps internal source IDs to operator-facing named egress
-targets through logical source zones and ordered route declarations.
+The `aismixer` routing engine maps internal source IDs to operator-facing named
+egress targets through logical source zones and ordered route declarations.
 Configuration, `RouteDefinition.to`, status, control responses, and CLI output
 continue to use strings such as `udp:aishub`. Production processing and egress
 use separate process-local numeric target IDs compiled from those names.
@@ -44,9 +44,9 @@ Numeric IDs are process-local implementation values. They can change after
 restart if destination declaration order changes and must not be written into
 YAML, control requests, status tooling, or other external interfaces.
 
-Before a routing candidate is installed, AISMixer resolves every target name
-through the forwarder's immutable mapping and compiles the complete numeric
-target-only plan. Unknown names or any other compilation or replacement
+Before a routing candidate is installed, the `aismixer` service resolves every
+target name through the forwarder's immutable mapping and compiles the complete
+numeric target-only plan. Unknown names or any other compilation or replacement
 failure leave the active routing snapshot unchanged.
 
 Built-in UDP and UDPSEC producers supply immutable `IngressFrame` objects.

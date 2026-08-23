@@ -11,7 +11,7 @@ Campaign F completed Worker Readiness with bounded stage queues,
 capacity-safe snapshot binding, explicit processor lifecycle/reset ownership,
 and pull-based runtime observability.
 
-The current AISMixer data plane remains entirely Python and process-local.
+The current `aismixer` data plane remains entirely Python and process-local.
 
 ## Cumulative scope
 
@@ -448,7 +448,7 @@ cross-input arrival order are not guaranteed. Once capacity is reserved,
 admission binds the frame and snapshot into a work item. The processor stage
 calls the processor exactly once for each dequeued work item.
 
-These capacities count items, not bytes. Full AISMixer stage queues wait and
+These capacities count items, not bytes. Full `aismixer` stage queues wait and
 apply backpressure rather than dropping queued work. That policy is separate
 from the `nmea_sproxy` serial queue and supplies no UDP reliability,
 durability, replay, or recovery guarantee.

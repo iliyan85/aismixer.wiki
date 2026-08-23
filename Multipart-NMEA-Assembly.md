@@ -1,9 +1,10 @@
 # Multipart NMEA Assembly
 
-AISMixer assembles multipart AIS NMEA sentences before deduplication and
-forwarding. In the production path, fragment fields come from an immutable
-`ParsedSentence`, and assembly enters through `feed_parsed_outcome()`. The
-assembler does not split or reparse those fragment fields.
+The `aismixer` service assembles multipart AIS NMEA sentences before
+deduplication and forwarding. In the production path, fragment fields come from
+an immutable `ParsedSentence`, and assembly enters through
+`feed_parsed_outcome()`. The assembler does not split or reparse those fragment
+fields.
 
 The parsed entry point and the legacy string APIs `feed()` and `feed_outcome()`
 converge on the same lifecycle implementation. The Python compatibility
@@ -52,8 +53,9 @@ station ID. Multipart correlation currently remains peer-endpoint based.
 | clock | `time.monotonic` | default monotonic clock |
 
 Both limits may be `None` or a positive integer when constructing
-`AIVDMAssembler`. They are not AISMixer YAML options. Current service wiring
-therefore leaves fragment declarations and pending-group count unbounded.
+`AIVDMAssembler`. They are not `aismixer` YAML configuration options. Current
+service wiring therefore leaves fragment declarations and pending-group count
+unbounded.
 
 `max_fragments_per_group` is an admission limit on the declared total, not a
 second fragment cache. `max_pending_groups` is one instance-wide cap shared by
@@ -102,8 +104,9 @@ as the first fragment of a replacement generation.
 through the declared total. The assembler removes the group and returns the
 original extracted NMEA sentences in ordinal order.
 
-AISMixer does not decode and merge the payloads into one replacement NMEA
-sentence. Downstream processing retains the ordered fragment sentences:
+The `aismixer` service does not decode and merge the payloads into one
+replacement NMEA sentence. Downstream processing retains the ordered fragment
+sentences:
 
 ```text
 multipart completion

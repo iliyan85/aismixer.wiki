@@ -1,6 +1,12 @@
 # AISMixer
 
-AISMixer is a Python service for receiving, normalizing, deduplicating, tagging, routing, and forwarding AIS NMEA 0183 streams.
+AISMixer is an open-source ecosystem for AIS NMEA 0183 stream processing,
+routing, secure transport, and operational tooling. Its current runtime
+components are:
+
+- `aismixer` - mixer/router and data-plane service;
+- `nmea_sproxy` - station-side proxy; and
+- `aismixerctl` - local operator CLI.
 
 ## Architecture at a glance
 
@@ -36,7 +42,7 @@ into private bounded queues. Fan-in waits for shared processing capacity and
 only then binds the exact frame to an immutable, target-only
 `ProcessingSnapshot`. A frame still waiting for capacity can therefore observe
 a newer routing generation; an admitted work item's generation and numeric
-target IDs remain fixed. Full AISMixer stage queues wait and apply
+target IDs remain fixed. Full `aismixer` stage queues wait and apply
 process-local backpressure rather than dropping their queued items.
 
 UDPSEC uses authenticated ephemeral P-256 ECDHE. Each exchange derives
@@ -78,7 +84,7 @@ changing the startup configuration file.
 - UDP egress, ingress allow-lists, and optional outbound source-address binding.
 - `nmea_sproxy` relations from one local UDP or serial input to one UDPSEC or explicitly trusted plain UDP output.
 - Signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK v3 packages with procd
-  integration for AISMixer and the singleton `nmea_sproxy` service.
+  integration for the `aismixer` and singleton `nmea_sproxy` services.
 - A synchronous `DataPlaneProcessor` contract with immutable target-only
   snapshots and ordered `OutputBatch` results.
 - Compiled numeric target-only routing with process-local dense egress IDs.

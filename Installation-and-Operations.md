@@ -1,12 +1,12 @@
 # Installation and Operations
 
 This page documents the conventional-Linux installed layout and systemd
-lifecycle behavior for AISMixer and `nmea_sproxy`. OpenWrt 25.12 uses APK
+lifecycle behavior for `aismixer` and `nmea_sproxy`. OpenWrt 25.12 uses APK
 packages and procd; see [OpenWrt Deployment](OpenWrt-Deployment).
 
-## AISMixer Layout
+## `aismixer` Layout
 
-Installed AISMixer files use:
+Installed `aismixer` files use:
 
 ```text
 /opt/aismixer
@@ -31,7 +31,7 @@ The system service therefore uses the system manager's default account unless an
 
 `/run/aismixer` is temporary runtime state. systemd creates it before the installed service starts and removes it after service stop.
 
-## AISMixer Lifecycle Scripts
+## `aismixer` Lifecycle Scripts
 
 The scripts are root/sudo aware. Root runs privileged operations directly. A non-root user uses `sudo` when available. A non-root user without `sudo` receives an early error.
 
@@ -44,7 +44,7 @@ The scripts are root/sudo aware. Root runs privileged operations directly. A non
 - preserves existing server keys;
 - creates `authorized_keys.yaml` only when missing;
 - reloads systemd;
-- enables but does not start AISMixer.
+- enables but does not start the `aismixer` service.
 
 `update.sh`:
 
@@ -52,16 +52,16 @@ The scripts are root/sudo aware. Root runs privileged operations directly. A non
 - refreshes the systemd unit and `aismixerctl` wrapper;
 - does not modify `/etc/aismixer`;
 - reloads systemd;
-- restarts AISMixer.
+- restarts the `aismixer` service.
 
 `uninstall.sh`:
 
-- stops and disables AISMixer when present;
+- stops and disables the `aismixer` service when present;
 - removes `/opt/aismixer`, the unit, and `/usr/local/bin/aismixerctl`;
 - preserves `/etc/aismixer` by default;
 - removes `/etc/aismixer`, including configuration and keys, only with `--purge-config`.
 
-## AISMixer Operations
+## `aismixer` Operations
 
 Run directly from the main repository:
 
@@ -128,17 +128,18 @@ The repository-managed proxy units likewise do not set `User=`, `Group=`, or `Dy
 
 Authenticated ephemeral P-256 ECDHE UDPSEC is an atomic endpoint cutover. The
 v0.2.0 wire handshake is intentionally incompatible with v0.1.0.
-Deploy or update both AISMixer and `nmea_sproxy` before expecting the secure
+Deploy or update both `aismixer` and `nmea_sproxy` before expecting the secure
 relation to operate; a rolling interval with one old endpoint and one current
 endpoint has no compatibility path.
 
-AISMixer `update.sh` restarts the mixer after refreshing its installed runtime.
+The `aismixer` update script, `update.sh`, restarts the mixer after refreshing
+its installed runtime.
 `nmea_sproxy/update.sh` does not restart proxy services. A practical sequence
 is therefore:
 
 1. plan a secure-ingress interruption;
-2. deploy the matching current AISMixer and proxy runtime files;
-3. let the AISMixer update complete its restart;
+2. deploy the matching current `aismixer` and proxy runtime files;
+3. let the `aismixer` update complete its restart;
 4. explicitly restart every affected `nmea_sproxy` singleton, template, or
    manually run process; and
 5. verify a confirmed session and accepted secure data.

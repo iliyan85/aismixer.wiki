@@ -51,7 +51,7 @@ Private queues isolate each input's queued backlog capacity, not scheduling
 fairness. A reader can dequeue and hold one supported frame while it waits for
 processing capacity, so ingress queue depth does not include all in-flight
 work. All runtime-stage capacities count items rather than payload bytes. Full
-AISMixer stage queues wait and apply backpressure; they have no drop-on-full
+`aismixer` stage queues wait and apply backpressure; they have no drop-on-full
 policy. This does not make UDP reliable, make queued work durable, or replay it
 after fail-fast termination. The separate `nmea_sproxy` serial queue has its
 own overflow policy.
@@ -135,7 +135,7 @@ the completing frame's routing snapshot and target match govern the completed
 output.
 
 The Python assembler materializes and stores exact sentence strings and
-returns them in NMEA ordinal order. It is not bytes-native. AISMixer does not
+returns them in NMEA ordinal order. It is not bytes-native. `aismixer` does not
 decode and merge their AIS payload into a replacement sentence.
 
 ## Logical deduplication
@@ -172,7 +172,7 @@ Two ingress sources routed to the same target share that target's deduplication 
 
 ## Processor batch and egress boundary
 
-For a completed multipart group, AISMixer decides the output group ID once and
+For a completed multipart group, `aismixer` decides the output group ID once and
 constructs fragment outputs in ordinal order. The first output fragment
 receives primary TAG `c`, `s`, and `g`; continuation fragments receive the
 continuation TAG form containing `g`.

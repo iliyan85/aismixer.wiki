@@ -1,9 +1,9 @@
 # TAG Handling
 
-AISMixer reads an NMEA TAG block only when its closing backslash immediately
-precedes an extracted AIS sentence. It requires the sentence checksum-field
-shape, but it does not recompute the NMEA checksum or validate the ingress TAG
-checksum.
+The `aismixer` service reads an NMEA TAG block only when its closing backslash
+immediately precedes an extracted AIS sentence. It requires the sentence
+checksum-field shape, but it does not recompute the NMEA checksum or validate
+the ingress TAG checksum.
 
 Current output-related fields are TAG `s`, `c`, and `g`. TAG metadata is not
 routing identity, multipart assembler identity, or part of the deduplication
@@ -107,8 +107,8 @@ integer timestamp candidate. A candidate must be non-empty, satisfy the
 established digit-only check, and convert successfully to an integer. Thus
 `c:²` remains available as exact text but has no integer candidate.
 
-For a multipart generation, AISMixer retains the numeric minimum of the valid
-integer candidates:
+For a multipart generation, the `aismixer` service retains the numeric minimum
+of the valid integer candidates:
 
 - selection is independent of arrival order;
 - the ordinal that completes the group has no special timestamp priority;
@@ -173,15 +173,16 @@ For a multipart group:
 | Continuation fragments | `g` only |
 
 For ordinary single-sentence output, the TAG contains `c` and `s`, plus `g`
-only when `g_always_tag_single` is enabled. AISMixer calculates a new checksum
-for each emitted TAG block and appends the original extracted NMEA sentence.
+only when `g_always_tag_single` is enabled. The `aismixer` service calculates a
+new checksum for each emitted TAG block and appends the original extracted NMEA
+sentence.
 
 Deduplication uses the clean logical sentence or ordered sentence tuple, not
 the rendered TAG fields. A multipart dedup decision is made once before any
 fragment is emitted.
 
-Direct AISMixer processing and `nmea_sproxy` accept both `!AIVDM` and
-`!AIVDO`. Outbound `s`, `c`, and `g` policy is the same for either family.
+`aismixer` accepts both `!AIVDM` and `!AIVDO` directly, as does `nmea_sproxy`.
+Outbound `s`, `c`, and `g` policy is the same for either family.
 
 See also [State, Lifecycle, and Limits](State-Lifecycle-and-Limits),
 [Multipart NMEA Assembly](Multipart-NMEA-Assembly),

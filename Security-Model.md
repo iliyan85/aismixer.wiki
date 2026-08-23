@@ -14,7 +14,7 @@ remains normative for exact observable semantics.
 UDPSEC provides mutual key-based authentication during the handshake and
 authenticated encryption for AIS data and ping/pong traffic. A station
 authenticates with its configured identity key, and the station verifies the
-configured AISMixer public key.
+configured `aismixer` server public key.
 
 The boundary is deliberately narrower than AIS truth validation:
 
@@ -239,7 +239,7 @@ boundary, normal cleanup removes and accounts for it once.
 Nonce identity is scoped to one pending or active owner. Identical 12-byte
 values in different owners are independent.
 
-For ordinary active DATA, AISMixer:
+For ordinary active DATA, the `aismixer` secure listener:
 
 1. obtains the active address-bound session;
 2. parses the 12-byte nonce;
@@ -317,7 +317,7 @@ All secure state is:
 - shared only within that process's module-wide owner;
 - not persisted;
 - not distributed or synchronized with another process;
-- lost when AISMixer restarts.
+- lost when the `aismixer` service restarts.
 
 ## Identity Used After Decryption
 
@@ -359,9 +359,10 @@ authenticate users.
 
 ### Key And Configuration Files
 
-Station private keys remain on their stations. AISMixer stores authorized
-station public keys and its server private key. Operators must protect private
-keys and deployment configuration with restrictive ownership and permissions.
+Station private keys remain on their stations. The `aismixer` service stores
+authorized station public keys and its server private key. Operators must
+protect private keys and deployment configuration with restrictive ownership
+and permissions.
 The conventional-Linux systemd units do not yet define a dedicated `User=`,
 `Group=`, or `DynamicUser=` account. The current OpenWrt init scripts likewise
 do not select an alternate procd user; see

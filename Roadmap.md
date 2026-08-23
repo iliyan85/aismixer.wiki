@@ -28,7 +28,7 @@ The current Python service implements:
   private per-session nonce state;
 - repository-managed conventional-Linux systemd and lifecycle-script support;
 - signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK packages with procd
-  integration for AISMixer and the singleton `nmea_sproxy` service. See
+  integration for the `aismixer` and singleton `nmea_sproxy` services. See
   [OpenWrt Deployment](OpenWrt-Deployment).
 
 Campaign C completed the current data-representation foundation:
@@ -75,7 +75,7 @@ Campaign F completed Worker Readiness within the current process:
 
 - private bounded ingress queues (1024 items per input), shared bounded
   processing admission (1024 items), and a one-batch egress handoff;
-- wait-based backpressure at full AISMixer stages;
+- wait-based backpressure at full `aismixer` stages;
 - admission-time binding of one frame and immutable processing snapshot into a
   work item;
 - one explicitly owned `PythonDataPlaneProcessor` with synchronous reset

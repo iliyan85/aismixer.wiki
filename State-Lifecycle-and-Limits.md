@@ -23,7 +23,7 @@ owners fit together in the running Python service.
 | Routing snapshot and generation | `RoutingState` | Current immutable `RoutingTable` or `None`, plus an integer generation | No clock | None | One current snapshot | Not applicable | Whole-snapshot replacement or disable | No |
 
 `max_fragments_per_group`, `max_pending_groups`, and deduplication
-`max_entries` are Python constructor capabilities. They are not AISMixer YAML
+`max_entries` are Python constructor capabilities. They are not `aismixer` YAML
 settings. The current service's `PythonDataPlaneProcessor` constructs its
 assembler and deduplicator with their `None` capacity defaults, so those
 retained-state dimensions are not capacity-bounded in normal runtime wiring.

@@ -4,7 +4,8 @@ This page records why the architecture changed. It is historical context, not a 
 
 ## Original baseline
 
-AISMixer began as a practical Python stream service centered on:
+The AISMixer project began with `aismixer`, a practical Python stream service
+centered on:
 
 - network ingress;
 - extraction and normalization of AIS NMEA text;

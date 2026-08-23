@@ -4,9 +4,9 @@ Deduplication is near-real-time suppression of exact logical NMEA messages. It
 is process-local and in memory; it is not persistent storage or long-term
 replay history.
 
-AISMixer applies the decision after any required multipart assembly and before
-outbound TAG rendering and UDP dispatch. Both `!AIVDM` and `!AIVDO` use this
-same path. The canonical
+The `aismixer` service applies the decision after any required multipart
+assembly and before outbound TAG rendering and UDP dispatch. Both `!AIVDM` and
+`!AIVDO` use this same path. The canonical
 [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
 is normative for exact observable edge cases.
 
@@ -25,8 +25,8 @@ The Python constructor defaults are:
 | clock | `time.monotonic` | default monotonic clock |
 
 `max_entries` may be `None` or a positive integer when constructing the Python
-object. It is not an AISMixer YAML option. Because the running service uses
-`None`, its deduplication cache currently has no capacity bound.
+object. It is not an `aismixer` YAML configuration option. Because the running
+service uses `None`, its deduplication cache currently has no capacity bound.
 
 ## Logical Keys
 

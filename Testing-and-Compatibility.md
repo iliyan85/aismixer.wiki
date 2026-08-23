@@ -40,7 +40,7 @@ The current suite covers:
 - runtime-control service, six-method protocol, Unix transport, client, and
   one-shot/interactive `aismixerctl`;
 - endpoint ACLs and source binding;
-- AISMixer and `nmea_sproxy` lifecycle scripts; and
+- `aismixer` and `nmea_sproxy` lifecycle scripts; and
 - proxy serial input, UDP/UDPSEC output, liveness, and service layout.
 
 ## Authenticated ECDHE validation baseline

@@ -6,8 +6,8 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 
 | Area | Status | Current boundary |
 |---|---|---|
-| AISMixer ingress | Implemented | Plain UDP and authenticated UDPSEC |
-| AISMixer egress | Implemented | UDP only |
+| `aismixer` ingress | Implemented | Plain UDP and authenticated UDPSEC |
+| `aismixer` egress | Implemented | UDP only |
 | Data representation | Implemented | Immutable `IngressFrame`, bytes-native scanning, parse-once `ParsedSentence`, string-based Python assembly, and exact immutable processor-output bytes |
 | Synchronous processor boundary | Implemented | `DataPlaneProcessor.process(frame, snapshot)` returns one ordered `OutputBatch`; `PythonDataPlaneProcessor` is the sole production/reference processor |
 | Runtime stages | Implemented | Single-process bounded ingress, processing admission, and one-batch egress handoff; sequential numeric egress through `send_to_ids()` with a completion barrier |
@@ -25,7 +25,7 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 
 ## Data and processing
 
-- AISMixer does not provide long-term AIS storage.
+- `aismixer` does not provide long-term AIS storage.
 - There is no analytics subsystem.
 - There is no AIS semantic decoder in the processing contract.
 - There is no geographic, MMSI, vessel-type, or payload-aware filtering.
@@ -45,16 +45,16 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 
 All contract-relevant runtime state is in memory and process-local.
 
-- AISMixer runtime-stage queues are bounded by item count: 1024 items for each
+- `aismixer` runtime-stage queues are bounded by item count: 1024 items for each
   input, 1024 admitted processing work items, and one egress batch. Full stages
-  wait; there is no AISMixer stage-level drop-on-full policy.
+  wait; there is no `aismixer` stage-level drop-on-full policy.
 - Private input queues isolate queued backlog capacity, not fairness. A fan-in
   reader may hold one frame outside queue depth while waiting for shared
   processing capacity.
 - Queue backpressure does not make UDP reliable or queued work durable.
   Fail-fast termination does not replay admitted or queued work.
 - The `nmea_sproxy` serial-input queue is a separate component with its own
-  overflow policy; AISMixer's stage-queue policy does not apply to it.
+  overflow policy; the `aismixer` stage-queue policy does not apply to it.
 - Deduplication entries are not durable or shared. The running service constructs `Deduplicator()` with `max_entries=None`, so that state has no capacity bound through the current service wiring.
 - Multipart assembly and processor-owned TAG context are not durable or shared. The running service constructs `AIVDMAssembler()` with `max_fragments_per_group=None` and `max_pending_groups=None`.
 - Those three optional limits are constructor arguments for Python reference objects, not operator-configurable YAML keys.
@@ -116,8 +116,8 @@ its bound snapshot.
 
 ## Deployment
 
-- The repository-managed AISMixer systemd unit does not set `User=`, `Group=`, or `DynamicUser=`.
-- A dedicated AISMixer service account and explicit socket-group policy are not yet implemented.
+- The repository-managed `aismixer` systemd unit does not set `User=`, `Group=`, or `DynamicUser=`.
+- A dedicated `aismixer` service account and explicit socket-group policy are not yet implemented.
 - The installed system service therefore uses the system manager's default account unless the operator overrides the unit.
 - `/run/aismixer` is temporary runtime-directory infrastructure, not persistent state.
 - The systemd unit may restart the whole service according to its unit policy;

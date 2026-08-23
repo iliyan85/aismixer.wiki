@@ -6,7 +6,7 @@
 
 Python remains:
 
-- the implemented AISMixer runtime;
+- the implemented `aismixer` runtime;
 - the behavioural reference implementation;
 - the sole production data-plane processor implementation;
 - the owner of the current data-plane semantics; and

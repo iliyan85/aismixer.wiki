@@ -12,8 +12,9 @@ Current operations documentation lives in:
 - [Operational Boundaries](Known-Limitations)
 - [State, Lifecycle, and Limits](State-Lifecycle-and-Limits)
 
-Important conventional-Linux behavior: the repository-managed AISMixer
+Important conventional-Linux behavior: the repository-managed `aismixer`
 systemd unit uses `RuntimeDirectory=aismixer`, the installer installs
-`/usr/local/bin/aismixerctl`, install enables but does not start AISMixer,
-update restarts AISMixer, and uninstall preserves `/etc/aismixer` unless
-`--purge-config` is used. OpenWrt uses the separate APK/procd path linked above.
+`/usr/local/bin/aismixerctl`, install enables but does not start the `aismixer`
+service, update restarts the `aismixer` service, and uninstall preserves
+`/etc/aismixer` unless `--purge-config` is used. OpenWrt uses the separate
+APK/procd path linked above.

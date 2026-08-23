@@ -92,7 +92,7 @@ for the exact snapshot boundary.
 
 ## Process And Persistence Scope
 
-Runtime routing state is process-local and non-persistent. It is not written back to `config.yaml`, does not survive restart, and does not synchronize across multiple AISMixer processes.
+Runtime routing state is process-local and non-persistent. It is not written back to `config.yaml`, does not survive restart, and does not synchronize across multiple `aismixer` processes.
 
 Runtime routing updates do not dynamically create or remove ingress or egress
 adapters. Replacement is validated against external target names already
@@ -189,17 +189,24 @@ RuntimeDirectory=aismixer
 RuntimeDirectoryMode=0755
 ```
 
-When the installed systemd service starts, systemd creates `/run/aismixer` before AISMixer starts. systemd removes that runtime directory after the service stops. `/run/aismixer` is temporary runtime state, not persistent configuration.
+When the installed systemd service starts, systemd creates `/run/aismixer`
+before the `aismixer` process starts. systemd removes that runtime directory
+after the service stops. `/run/aismixer` is temporary runtime state, not
+persistent configuration.
 
 On OpenWrt, `/etc/init.d/aismixer` prepares `/run/aismixer` before registering
 the service with procd. See [OpenWrt Deployment](OpenWrt-Deployment).
 
-If AISMixer is run outside that systemd unit, provide an equivalent parent directory for the configured socket path.
+If `aismixer` is run outside that systemd unit, provide an equivalent parent
+directory for the configured socket path.
 
-Filesystem ownership, group, and mode are the current authorization boundary. There is no application-level control token. A dedicated AISMixer service user/group and explicit control-socket group policy have not yet been introduced.
+Filesystem ownership, group, and mode are the current authorization boundary.
+There is no application-level control token. A dedicated `aismixer` service
+user/group and explicit control-socket group policy have not yet been
+introduced.
 
 The control protocol does not rewrite configuration files, persist a rollback
-history or statistics, reset counters, or synchronize another AISMixer
+history or statistics, reset counters, or synchronize another `aismixer`
 process. Its statistics are process-local observations, not remote monitoring
 or delivery acknowledgement.
 

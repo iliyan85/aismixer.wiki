@@ -1,6 +1,7 @@
 # Runtime Observability
 
-AISMixer exposes pull-based runtime statistics for the current service process.
+The `aismixer` service exposes pull-based runtime statistics for its current
+process.
 The snapshots help operators interpret queue pressure, processor activity,
 local egress work, and transport traffic without changing runtime state.
 

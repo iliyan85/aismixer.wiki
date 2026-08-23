@@ -1,6 +1,6 @@
 # Architecture Overview
 
-AISMixer currently runs as one long-lived Python service process. The data
+The `aismixer` service currently runs as one long-lived Python process. The data
 plane is continuous; the local runtime control plane is optional and disabled
 unless explicitly configured.
 
@@ -60,7 +60,7 @@ above.
 The map above is implemented inside **one OS process**:
 
 ```text
-AISMixer service process
+aismixer service process
 |
 +-- UDP / UDPSEC producer tasks
 +-- private ingress queues and fan-in readers
@@ -118,8 +118,8 @@ exists in v0.2.0. See [Roadmap](Roadmap) and
 
 ## UDPSEC establishment and state ownership
 
-`nmea_sproxy` is the station-side client and AISMixer secure ingress is the
-server-side endpoint:
+`nmea_sproxy` is the station-side client, and the secure ingress endpoint in
+`aismixer` is server-side:
 
 ```text
 signed ClientHello with fresh client ephemeral P-256 key
@@ -161,8 +161,8 @@ Plain UDP preserves its historical UTF-8-ignore decode and Unicode `strip()`
 normalization before the normalized text is re-encoded. UDPSEC text is not
 stripped and uses surrogate-preserving conversion. Each producer has a private
 bounded ingress queue with a default capacity of 1024 items. A producer waits
-when that queue is full; AISMixer has no drop-on-full branch for these stage
-queues.
+when that queue is full; the `aismixer` runtime has no drop-on-full branch for
+these stage queues.
 
 Fan-in owns one private reader task per input queue. A reader coerces a direct
 frame or valid legacy compatibility item, then waits for shared processing

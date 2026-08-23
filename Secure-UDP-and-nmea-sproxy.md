@@ -5,7 +5,7 @@ station-to-mixer traffic. It is an AISMixer project protocol, not an external
 standard.
 
 `nmea_sproxy` is the station-side endpoint and initiates the exchange. The
-AISMixer secure ingress listener is the server-side endpoint. They use
+`aismixer` secure ingress listener is the server-side endpoint. They use
 authenticated ephemeral P-256 ECDHE, directional AES-256-GCM traffic keys, and
 an encrypted pending-to-active confirmation. Both endpoints must be updated
 together.
@@ -28,8 +28,8 @@ fan out to several outputs.
 sentences and forwards each extracted sentence separately. It forwards the NMEA
 sentence text beginning with `!`; a preceding TAG block and other surrounding
 input text are not preserved. The proxy does not construct output TAG metadata.
-AISMixer owns later multipart assembly, deduplication, TAG output, routing, and
-fan-out.
+The `aismixer` service owns later multipart assembly, deduplication, TAG output,
+routing, and fan-out.
 
 Current local input modes are:
 
@@ -60,11 +60,12 @@ The existing operator-managed P-256 identity keys and out-of-band trust model
 remain in place:
 
 - the station signs with its long-term P-256 identity private key;
-- AISMixer verifies that signature with the public key configured for the
-  matching `station_id` in `authorized_keys.yaml`;
-- AISMixer signs with its long-term P-256 identity private key;
-- the station verifies that signature with its configured trusted AISMixer
-  public key.
+- the `aismixer` secure listener verifies that signature with the public key
+  configured for the matching `station_id` in `authorized_keys.yaml`;
+- the `aismixer` secure listener signs with its long-term P-256 identity private
+  key;
+- the station verifies that signature with its configured trusted `aismixer`
+  server public key.
 
 These long-term private keys authenticate the exchange only. They are not ECDHE
 inputs and do not derive the shared secret. Trust material is not fetched,
@@ -132,10 +133,10 @@ ASCII decimal; each random is 32 bytes; and each ephemeral public key is a
 33-byte compressed P-256 point. Binary fields use canonical standard base64.
 No extra handshake field is negotiated.
 
-AISMixer checks the ClientHello timestamp against a 30-second inclusive
-wall-clock freshness window, authorizes the station ID, verifies the client
-identity signature, validates the ephemeral point, and admits the handshake
-replay record before creating the server response.
+The `aismixer` secure listener checks the ClientHello timestamp against a
+30-second inclusive wall-clock freshness window, authorizes the station ID,
+verifies the client identity signature, validates the ephemeral point, and
+admits the handshake replay record before creating the server response.
 
 ### Directional key derivation
 
@@ -151,8 +152,8 @@ The result is two independent 32-byte keys:
 
 | Direction | Key owner and traffic |
 | --- | --- |
-| C2S | `nmea_sproxy` encrypts; AISMixer decrypts NMEA, ordinary ping, and sequence-zero confirmation ping traffic |
-| S2C | AISMixer encrypts; `nmea_sproxy` decrypts ordinary pong and sequence-zero confirmation pong traffic |
+| C2S | `nmea_sproxy` encrypts; the `aismixer` secure listener decrypts NMEA, ordinary ping, and sequence-zero confirmation ping traffic |
+| S2C | The `aismixer` secure listener encrypts; `nmea_sproxy` decrypts ordinary pong and sequence-zero confirmation pong traffic |
 
 AES-256-GCM provides authenticated encryption. There is no bidirectional
 generic traffic key.
@@ -198,29 +199,30 @@ session.
 
 The detailed lifecycle is:
 
-1. AISMixer authenticates the ClientHello, derives fresh directional keys,
-   installs them in a pending session keyed by the complete observed UDP peer
-   socket address, and sends ServerHello.
+1. The `aismixer` secure listener authenticates the ClientHello, derives fresh
+   directional keys, installs them in a pending session keyed by the complete
+   observed UDP peer socket address, and sends ServerHello.
 2. ServerHello does not replace an active session. Installing a candidate at
    an address with an active session leaves that active session and its nonce
    state intact. A newer candidate at the same address replaces only the older
    pending entry.
 3. `nmea_sproxy` validates ServerHello, derives the same directional keys, and
    sends an encrypted C2S confirmation ping using reserved sequence `0`.
-4. AISMixer must decrypt that DATA packet under the pending C2S key. Its JSON
-   must be a dictionary with type exactly `"ping"`, sequence exactly the
-   built-in integer `0` rather than a boolean or numeric look-alike, an integer
-   timestamp rather than a boolean, and `source_id` exactly equal to the
-   authenticated station ID.
+4. The `aismixer` secure listener must decrypt that DATA packet under the
+   pending C2S key. Its JSON must be a dictionary with type exactly `"ping"`,
+   sequence exactly the built-in integer `0` rather than a boolean or numeric
+   look-alike, an integer timestamp rather than a boolean, and `source_id`
+   exactly equal to the authenticated station ID.
    The confirmation timestamp is type-checked; it is not a freshness signal.
-5. AISMixer admits the confirmation packet's nonce to the pending session
-   before promotion. It then promotes the pending session in one state-model
-   transition, replacing any active session at that same address.
+5. The `aismixer` secure listener admits the confirmation packet's nonce to the
+   pending session before promotion. It then promotes the pending session in
+   one state-model transition, replacing any active session at that same
+   address.
 6. Promotion transfers the authenticated station identity, both directional
    AES-GCM owners, and the pending session's nonce set into the new active
    session. The admitted confirmation nonce is therefore not forgotten.
-7. AISMixer sends an encrypted S2C pong with sequence `0` under the promoted
-   S2C key.
+7. The `aismixer` secure listener sends an encrypted S2C pong with sequence `0`
+   under the promoted S2C key.
 8. The client establishes its local session only after authenticating that
    pong under the newly derived S2C key with the expected station identity and
    exact sequence.
@@ -313,11 +315,11 @@ evicting an unrelated session; promotion at a new address evicts the
 least-recently-active live entry only when the active store remains full.
 
 All replay, pending, active, and nonce state is in memory, process-local,
-non-durable, and not shared between AISMixer processes. Restarting AISMixer
-loses it. A client confirmation failure or timeout does not itself delete the
-server's pending entry; that entry remains subject to its fixed TTL,
-same-address replacement, and capacity eviction. None of those pending-only
-outcomes disturbs a same-address active session.
+non-durable, and not shared between `aismixer` processes. Restarting the
+`aismixer` service loses it. A client confirmation failure or timeout does not
+itself delete the server's pending entry; that entry remains subject to its
+fixed TTL, same-address replacement, and capacity eviction. None of those
+pending-only outcomes disturbs a same-address active session.
 
 For the complete normative state contract and counters, see
 [UDPSEC Security and State](Security-Model) and the
@@ -394,20 +396,22 @@ Standard installed station key paths are:
 /etc/nmea_sproxy/keys/aismixer_public.pem
 ```
 
-`station_private.pem` stays on the station. AISMixer stores authorized station
-public keys, normally in `/etc/aismixer/authorized_keys.yaml`. The station
-stores the trusted AISMixer public key so it can verify ServerHello.
+`station_private.pem` stays on the station. The `aismixer` service stores
+authorized station public keys, normally in
+`/etc/aismixer/authorized_keys.yaml`. The station stores the trusted `aismixer`
+server public key so it can verify ServerHello.
 
 The station public-key value must be added under the matching `station_id` in
-AISMixer's `authorized_keys.yaml`, and the trusted AISMixer public key must be
-copied to the station. Valid existing P-256 identity-key files and trust
+the `aismixer` service's `authorized_keys.yaml`, and the trusted `aismixer`
+server public key must be copied to the station. Valid existing P-256
+identity-key files and trust
 configuration remain compatible with the authenticated ephemeral exchange.
 Private and trusted public key files remain PEM; an authorized station
 `pubkey` remains canonical standard base64 of a 33-byte compressed P-256 public
 point.
 
 Plain UDP output does not load or require the UDPSEC station private key or
-AISMixer public key.
+`aismixer` server public key.
 
 ## Local input examples
 
@@ -442,8 +446,8 @@ the system and see [OpenWrt serial-device names](OpenWrt-Deployment#serial-devic
 Windows serial port strings such as `COM4` are also accepted in manual mode.
 The proxy serial reader uses its own bounded thread-to-async queue. If that
 queue fills, it drops the oldest queued line so fresher real-time input can
-continue. This is separate from AISMixer's wait-based runtime-stage queue
-policy.
+continue. This is separate from the `aismixer` service's wait-based
+runtime-stage queue policy.
 
 ## Output examples
 
@@ -480,13 +484,13 @@ output:
 The authenticated ephemeral handshake was an atomic protocol cutover. The
 v0.2.0 UDPSEC wire handshake is intentionally incompatible with v0.1.0. There
 is no fallback, old/current coexistence mode, negotiation switch, certificate
-system, or algorithm negotiation. Update AISMixer and every affected
+system, or algorithm negotiation. Update `aismixer` and every affected
 `nmea_sproxy` endpoint before expecting secure traffic to resume; a rolling
 deployment with unmatched versions cannot maintain UDPSEC interoperability.
 
 The identity-key files, out-of-band trust configuration, relation settings,
 secure listener settings, and ordinary liveness settings remain usable.
-Normal AISMixer and `nmea_sproxy` lifecycle operations preserve operator
+Normal lifecycle operations for `aismixer` and `nmea_sproxy` preserve operator
 configuration and keys. No automatic downgrade occurs.
 
 The remainder of this deployment subsection describes the conventional-Linux
@@ -563,13 +567,13 @@ UDPSEC also does not provide:
 - fan out one relation to multiple destinations;
 - assemble multipart AIS;
 - deduplicate logical messages;
-- select AISMixer routes;
+- select `aismixer` routes;
 - preserve incoming TAG blocks;
-- construct or rewrite AISMixer output TAG metadata;
+- construct or rewrite `aismixer` output TAG metadata;
 - provide storage, analytics, or reliable delivery.
 
-AISMixer performs assembly, deduplication, TAG output, and routing after
-ingress.
+The `aismixer` service performs assembly, deduplication, TAG output, and routing
+after ingress.
 
 ## Further documentation
 

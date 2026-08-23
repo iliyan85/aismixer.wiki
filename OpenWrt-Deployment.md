@@ -1,7 +1,7 @@
 # OpenWrt Deployment
 
 OpenWrt 25.12 is a production-oriented edge deployment environment for
-AISMixer and `nmea_sproxy`. The signed packages run the current Python
+`aismixer` and `nmea_sproxy`. The signed packages run the current Python
 implementation as OpenWrt services managed by procd. This page covers
 repository trust, architecture selection, storage planning, installation,
 service lifecycle, endpoint identities, UDPSEC trust, and physical serial AIS
@@ -95,7 +95,7 @@ operators normally do not install `aismixer-common` directly.
 
 The package recipe installs these important paths.
 
-### AISMixer
+### `aismixer`
 
 ```text
 /usr/bin/aismixer
@@ -179,7 +179,7 @@ apk add nmea_sproxy
 ```
 
 Do not use `--allow-untrusted`, and do not perform a blanket `apk upgrade` as
-part of AISMixer installation.
+part of an AISMixer ecosystem installation.
 
 ## Configuration and preserved operator state
 
@@ -187,10 +187,10 @@ The OpenWrt configuration and identity layout is:
 
 | Service | Path | Package treatment |
 | --- | --- | --- |
-| AISMixer | `/etc/aismixer/config.yaml` | Declared conffile |
-| AISMixer | `/etc/aismixer/udp_alias_map.yaml` | Declared conffile |
-| AISMixer | `/etc/aismixer/authorized_keys.yaml` | Declared conffile |
-| AISMixer | `/etc/aismixer/keys/` | Empty directory installed; identity generated locally; no private key packaged |
+| `aismixer` | `/etc/aismixer/config.yaml` | Declared conffile |
+| `aismixer` | `/etc/aismixer/udp_alias_map.yaml` | Declared conffile |
+| `aismixer` | `/etc/aismixer/authorized_keys.yaml` | Declared conffile |
+| `aismixer` | `/etc/aismixer/keys/` | Empty directory installed; identity generated locally; no private key packaged |
 | `nmea_sproxy` | `/etc/nmea_sproxy/config.yaml` | Declared conffile |
 | `nmea_sproxy` | `/etc/nmea_sproxy/keys/` | Empty directory installed; identity and trust material generated or provisioned locally |
 
@@ -202,7 +202,7 @@ package is upgraded.
 Use the packaged files as starting points rather than copying large examples
 from this Wiki:
 
-- [AISMixer OpenWrt configuration](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/config.yaml)
+- [`aismixer` OpenWrt configuration](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/config.yaml)
 - [`nmea_sproxy` system configuration](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/config.system.yaml)
 - [Configuration and Examples](Configuration)
 
@@ -218,12 +218,12 @@ Linux. The current packages install these procd services:
 
 OpenWrt's package post-install handling enables and attempts to start each
 installed service. Consequently, `apk add aismixer` normally prepares the
-mixer identity and launches AISMixer. With the packaged UDPSEC proxy
-configuration, `apk add nmea_sproxy` prepares the station identity but safely
-leaves the runtime stopped when its required peer key has not been provisioned;
-the package installation itself still succeeds.
+mixer identity and launches the `aismixer` service. With the packaged UDPSEC
+proxy configuration, `apk add nmea_sproxy` prepares the station identity but
+safely leaves the runtime stopped when its required peer key has not been
+provisioned; the package installation itself still succeeds.
 
-Enable and manage AISMixer with:
+Enable and manage the `aismixer` service with:
 
 ```sh
 /etc/init.d/aismixer enable
@@ -244,9 +244,9 @@ Enable and manage the station proxy with:
 Both init scripts send runtime standard output and error to OpenWrt logging and
 register a procd respawn policy after successful startup preparation.
 
-### AISMixer startup
+### `aismixer` startup
 
-Before registering the runtime with procd, the AISMixer init script:
+Before registering the runtime with procd, the `aismixer` init script:
 
 1. creates `/etc/aismixer/keys/` and `/run/aismixer`;
 2. creates the local server identity when both identity files are absent, or
@@ -285,14 +285,15 @@ Two unrelated trust domains are involved:
 1. **APK repository signing identity** authenticates repository and package
    artifacts to APK after the repository public key is trusted. Its private
    key is not shipped to OpenWrt hosts.
-2. **AISMixer/UDPSEC endpoint identities** authenticate the mixer and station
-   to each other. Their private keys are generated locally on the OpenWrt host.
+2. **UDPSEC endpoint identities for `aismixer` and `nmea_sproxy`** authenticate
+   the mixer and station to each other. Their private keys are generated locally
+   on the OpenWrt host.
 
 The exact endpoint identity files are:
 
 | Endpoint | Private identity | Derived public identity |
 | --- | --- | --- |
-| AISMixer | `/etc/aismixer/keys/aismixer_private.pem` | `/etc/aismixer/keys/aismixer_public.pem` |
+| `aismixer` | `/etc/aismixer/keys/aismixer_private.pem` | `/etc/aismixer/keys/aismixer_public.pem` |
 | `nmea_sproxy` station | `/etc/nmea_sproxy/keys/station_private.pem` | `/etc/nmea_sproxy/keys/station_public.pem` |
 
 Private key files remain local. When a valid private key exists, the init
@@ -309,10 +310,10 @@ keys to `0644`.
 ## Provision UDPSEC peer trust
 
 Local identity generation does **not** establish peer trust. For one
-`nmea_sproxy` to AISMixer UDPSEC relation, provision both directions through a
-trusted operator-controlled channel.
+`nmea_sproxy`-to-`aismixer` UDPSEC relation, provision both directions through
+a trusted operator-controlled channel.
 
-### 1. Trust AISMixer on the station
+### 1. Trust `aismixer` on the station
 
 Copy only the mixer public identity from:
 
@@ -327,16 +328,16 @@ default is:
 /etc/nmea_sproxy/keys/aismixer_public.pem
 ```
 
-Never copy the AISMixer private identity to the station.
+Never copy the `aismixer` private identity to the station.
 
-### 2. Authorize the station on AISMixer
+### 2. Authorize the station on `aismixer`
 
 The first `nmea_sproxy` start prepares the station identity before checking for
 the UDPSEC peer key. If that peer key is not provisioned yet, the new station
 identity remains in place while the runtime safely stays stopped. After the
 station private identity exists, the OpenWrt-installed key tool can repair its
 public key if needed and print the compressed base64 value required by
-AISMixer:
+`aismixer`:
 
 ```sh
 /usr/bin/python3 /usr/lib/aismixer/tools/aismixer_keys.py station \
@@ -355,8 +356,8 @@ authorized_clients:
     pubkey: <compressed-public-key-base64>
 ```
 
-`name` must exactly match the proxy's configured `station_id`. Restart
-AISMixer after changing its authorization file, then start or restart
+`name` must exactly match the proxy's configured `station_id`. Restart the
+`aismixer` service after changing its authorization file, then start or restart
 `nmea_sproxy`:
 
 ```sh
@@ -386,7 +387,7 @@ UDPSEC peer public key invalid or unreadable; service not started: <path>
 The runtime is intentionally not launched in either case. This prevents procd
 from repeatedly respawning a process that cannot establish trust. Package
 installation may therefore be successful while the proxy runtime is correctly
-stopped and waiting for peer trust. Provision the AISMixer public key, then
+stopped and waiting for peer trust. Provision the `aismixer` public key, then
 start or restart the service.
 
 An explicit plain-UDP output does not require the UDPSEC peer public key. The
@@ -416,9 +417,9 @@ Each proxy process represents one local input to one network output.
 See [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for configuration
 and transport details.
 
-AISMixer's original no-routing behavior remains **legacy broadcast mode**. It
-is supported and backward-compatible, not deprecated. Routing mode instead
-uses named targets and target-scoped deduplication. See
+The original no-routing behavior of `aismixer` remains **legacy broadcast
+mode**. It is supported and backward-compatible, not deprecated. Routing mode
+instead uses named targets and target-scoped deduplication. See
 [Routing Engine](Routing-Engine); OpenWrt packaging does not change those
 semantics.
 
@@ -573,7 +574,7 @@ operationally validated end to end with:
 physical AIS serial source
   -> nmea_sproxy
   -> authenticated mutual-ECDHE UDPSEC
-  -> AISMixer UDPSEC ingress
+  -> aismixer UDPSEC ingress
   -> processing
   -> egress
   -> aismixerctl runtime control and statistics
@@ -602,7 +603,7 @@ aismixerctl status
 
 Interpret them as follows:
 
-- `apk list -I` shows which AISMixer packages are installed;
+- `apk list -I` shows which AISMixer ecosystem packages are installed;
 - the init scripts report current procd service state;
 - `logread` shows startup, identity, preflight, and runtime messages;
 - the socket listing confirms whether the configured local control socket
@@ -617,7 +618,7 @@ is a valid operator configuration; in that case, the socket and
 ## Targeted package updates
 
 Leave the repository URL in `customfeeds.list`, refresh package metadata, and
-target only the installed AISMixer package or packages:
+target only the applicable installed AISMixer ecosystem packages:
 
 ```sh
 apk update
@@ -634,7 +635,7 @@ Declared conffiles are intended to retain operator configuration. Endpoint
 identity files are locally generated rather than package payload and must not
 be replaced during an upgrade. Review package-manager messages and the
 effective configuration before restarting. Do not use a global `apk upgrade`
-as an AISMixer update procedure.
+as an AISMixer ecosystem update procedure.
 
 ## Current package boundaries and planned work
 
@@ -643,7 +644,7 @@ The current packages provide:
 - signed OpenWrt APK packages;
 - procd lifecycle integration;
 - the local configuration and key layout documented above;
-- independent installation of AISMixer and `nmea_sproxy`;
+- independent installation of `aismixer` and `nmea_sproxy`;
 - one singleton OpenWrt `nmea_sproxy` service; and
 - safe UDPSEC startup preflight before the runtime is launched.
 

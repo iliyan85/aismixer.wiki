@@ -1,10 +1,10 @@
 # Network Endpoint Controls
 
-AISMixer and `nmea_sproxy` both expose small network-boundary controls. These controls complement firewall and routing policy; they do not replace it.
+`aismixer` and `nmea_sproxy` both expose small network-boundary controls. These controls complement firewall and routing policy; they do not replace it.
 
-## AISMixer Ingress ACLs
+## `aismixer` Ingress ACLs
 
-AISMixer supports input-level allow-lists on both direct UDP and UDPSEC listeners:
+`aismixer` supports input-level allow-lists on both direct UDP and UDPSEC listeners:
 
 ```yaml
 udp_inputs:
@@ -34,7 +34,7 @@ Semantics:
 - `allow_from: null` is invalid;
 - IPv4-mapped IPv6 peers are normalized before matching.
 
-## AISMixer Egress Source Binding
+## `aismixer` Egress Source Binding
 
 ```yaml
 forwarders:
@@ -70,7 +70,7 @@ allow_from:
   - 198.51.100.0/24
 ```
 
-The semantics match AISMixer ingress ACLs: omitted means unrestricted, empty list denies all, entries must be literal IP addresses or CIDR networks, and malformed entries fail startup validation.
+The semantics match `aismixer` ingress ACLs: omitted means unrestricted, empty list denies all, entries must be literal IP addresses or CIDR networks, and malformed entries fail startup validation.
 
 Top-level `allow_from` applies only to the backward-compatible top-level UDP
 input form. It is rejected when `input.type: serial` is configured.
@@ -97,7 +97,7 @@ output:
 
 The same source-binding semantics apply: omitted lets the OS choose, the value must be a literal IP address, the source port is automatic, and hostname resolution is constrained to the selected family.
 
-In UDPSEC mode, AISMixer identifies both pending and active sessions by the
+In UDPSEC mode, `aismixer` identifies both pending and active sessions by the
 complete UDP peer socket address observed by the server, including source IP
 and source port. A changed source IP or source port therefore requires a new
 handshake.

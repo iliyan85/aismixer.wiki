@@ -2,16 +2,18 @@
 
 | Term | Definition |
 |---|---|
+| AISMixer | Overall project and ecosystem for AIS stream processing, including `aismixer`, `nmea_sproxy`, `aismixerctl`, packaging, protocols, configuration, and supporting tooling. |
+| `aismixer` | Long-running mixer/router service and executable; also the OpenWrt package in package contexts. |
 | AIS | Automatic Identification System, the maritime radio data system used by vessels and stations. |
 | NMEA 0183 | Text sentence format commonly used to carry AIS data between receivers and software. |
 | AIVDM | NMEA AIS sentence carrying received vessel or station AIS data. |
-| AIVDO | NMEA AIS own-vessel sentence. Direct AISMixer processing and `nmea_sproxy` both accept it. |
-| ingress | Input side of AISMixer; currently direct UDP and UDPSEC listeners. |
-| egress | Output side of AISMixer; currently UDP forwarders. |
-| UDPSEC | AISMixer authenticated encrypted UDP transport used between `nmea_sproxy` and AISMixer. |
+| AIVDO | NMEA AIS own-vessel sentence. `aismixer` accepts it directly, as does `nmea_sproxy`. |
+| ingress | Input side of the `aismixer` service; currently direct UDP and UDPSEC listeners. |
+| egress | Output side of the `aismixer` service; currently UDP forwarders. |
+| UDPSEC | AISMixer's authenticated encrypted UDP transport used between `nmea_sproxy` and `aismixer`. |
 | ECDHE | Ephemeral Elliptic Curve Diffie-Hellman key agreement. UDPSEC creates fresh P-256 ephemeral keypairs for each handshake; long-term identity keys authenticate the transcript but do not derive the shared secret. |
-| C2S | Client-to-server direction. In UDPSEC, `nmea_sproxy` owns the directional AES-256-GCM key for encryption and AISMixer owns it for decryption. |
-| S2C | Server-to-client direction. In UDPSEC, AISMixer owns the directional AES-256-GCM key for encryption and `nmea_sproxy` owns it for decryption. |
+| C2S | Client-to-server direction. In UDPSEC, `nmea_sproxy` owns the directional AES-256-GCM key for encryption and `aismixer` owns it for decryption. |
+| S2C | Server-to-client direction. In UDPSEC, `aismixer` owns the directional AES-256-GCM key for encryption and `nmea_sproxy` owns it for decryption. |
 | `nmea_sproxy` | Station-side proxy that forwards one local UDP or serial input to one UDPSEC or explicit plain UDP output. |
 | `IngressFrame` | Immutable accepted-ingress representation containing a bytes payload, ingress and source identity, assembler key, TAG alias candidate, applicable peer data, and explicit payload text mode. Built-in UDP and UDPSEC producers enqueue frames directly. |
 | `IngressEvent` | Legacy compatibility input. A valid event with a string payload is adapted once to an `IngressFrame`; invalid compatibility events are ignored before routing. |

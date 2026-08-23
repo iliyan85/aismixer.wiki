@@ -1,6 +1,6 @@
 # Inputs and Outputs
 
-This page covers direct AISMixer adapters. Station-side `nmea_sproxy` input and
+This page covers direct `aismixer` adapters. Station-side `nmea_sproxy` input and
 output relations are documented on
 [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy).
 
@@ -10,14 +10,14 @@ one local UDP or serial input
     -> one configured UDPSEC or explicitly trusted plain UDP output
 ```
 
-The main AISMixer process does not read serial ports directly. `nmea_sproxy`
+The main `aismixer` process does not read serial ports directly. `nmea_sproxy`
 does not combine local inputs or fan one relation out to several destinations.
 Plain UDP output is a separate, explicit choice for a controlled LAN, VPN, or
 equivalent trusted boundary; it does not inherit UDPSEC protection.
 
 ## Direct Inputs
 
-AISMixer directly accepts:
+`aismixer` directly accepts:
 
 - plain UDP over IPv4;
 - plain UDP over IPv6;
@@ -90,7 +90,7 @@ udpsec:<authenticated-station-id>
 
 The secure ingress endpoint uses the authenticated station identity and exact
 peer socket address retained by the active session. Long-term station and
-AISMixer P-256 identity keys authenticate fresh ephemeral keys; independent
+`aismixer` P-256 identity keys authenticate fresh ephemeral keys; independent
 C2S and S2C keys protect DATA and encrypted control traffic.
 
 Accepted UDPSEC NMEA text is not stripped. The producer converts it with
@@ -101,7 +101,7 @@ items.
 
 ## Output
 
-AISMixer output is UDP forwarding.
+`aismixer` output is UDP forwarding.
 
 ```yaml
 forwarders:

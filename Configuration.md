@@ -1,6 +1,6 @@
 # Configuration
 
-AISMixer loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `config.yaml` in the current working directory.
+The `aismixer` service loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `config.yaml` in the current working directory.
 
 The examples in the main repository are inactive until copied or adapted by an operator:
 
@@ -34,7 +34,7 @@ UDPSEC handshake-replay, pending-session, active-session, and private
 per-session nonce capacities are hard production defaults in `SecureState`;
 they are also not operator YAML tuning keys.
 
-The deployed AISMixer runtime likewise uses code-level queue defaults rather
+The deployed `aismixer` runtime likewise uses code-level queue defaults rather
 than YAML settings: 1024 items for each private ingress queue, 1024 items for
 shared processing admission, and one batch for the egress handoff. These are
 item capacities, not byte limits. See [Architecture Overview](Architecture)
@@ -46,7 +46,7 @@ See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) before embedding 
 
 Valid ingress TAG `c` values are non-empty and digit-only. When `c_preserve_ingress_c` is enabled, a valid non-zero value may be preserved for a single-sentence AIS message; single-sentence `c:0` retains the server-time compatibility fallback.
 
-For a multipart group, AISMixer selects the numerically minimum valid TAG `c` observed during the live assembler generation, independently of arrival order and completion ordinal. Multipart `c:0` is preserved as `0`. When preservation is disabled or no valid value is available, output uses server time. The single/multipart `c:0` difference is intentional compatibility behavior.
+For a multipart group, `aismixer` selects the numerically minimum valid TAG `c` observed during the live assembler generation, independently of arrival order and completion ordinal. Multipart `c:0` is preserved as `0`. When preservation is disabled or no valid value is available, output uses server time. The single/multipart `c:0` difference is intentional compatibility behavior.
 
 See [TAG Handling](TAG-Handling) and the canonical
 [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
@@ -163,7 +163,7 @@ See [Runtime Routing Control](Runtime-Routing-Control).
 
 ## Keys
 
-AISMixer server keys are installed under:
+`aismixer` server keys are installed under:
 
 ```text
 /etc/aismixer/keys/aismixer_private.pem
@@ -176,7 +176,7 @@ Authorized station public keys are normally stored in:
 /etc/aismixer/authorized_keys.yaml
 ```
 
-Station private keys belong on `nmea_sproxy` stations, not on AISMixer.
+Station private keys belong on `nmea_sproxy` stations, not on the `aismixer` host.
 
 Standard installed station paths are:
 
@@ -188,8 +188,8 @@ Standard installed station paths are:
 
 `station_private.pem` is the station's long-term P-256 identity key.
 `aismixer_public.pem` is the station's out-of-band trust anchor for the
-AISMixer identity. The corresponding station public-key value is authorized on
-AISMixer under the same name as the proxy `station_id`:
+`aismixer` identity. The corresponding station public-key value is authorized
+on `aismixer` under the same name as the proxy `station_id`:
 
 ```yaml
 authorized_clients:
@@ -207,10 +207,11 @@ current handshake cutover.
 
 ## UDPSEC Endpoint Compatibility
 
-Deploy the v0.2.0 AISMixer secure listener and `nmea_sproxy` together. Its
-authenticated ECDHE wire handshake is intentionally incompatible with v0.1.0,
-and there is no compatibility mode, negotiation switch, or automatic
-downgrade. Ordinary listener, proxy, identity-key, and trusted-key settings
-remain as documented; there is no new protocol-selection setting.
+Deploy the v0.2.0 `aismixer` secure listener and `nmea_sproxy` together. The
+authenticated ECDHE wire handshake used by both endpoints is intentionally
+incompatible with v0.1.0, and there is no compatibility mode, negotiation
+switch, or automatic downgrade. Ordinary listener, proxy, identity-key, and
+trusted-key settings remain as documented; there is no new protocol-selection
+setting.
 
 See also the retained [Configuration Reference](Configuration-Reference) URL and [Operational Boundaries](Known-Limitations).
