@@ -19,9 +19,10 @@ one local input (UDP or serial) -> one network output (UDPSEC or UDP)
 ```
 
 On conventional Linux, run separate processes or systemd template instances
-for separate local inputs or destinations. OpenWrt R2 instead provides one
-singleton procd service; see [OpenWrt Deployment](OpenWrt-Deployment). A
-process does not combine inputs or fan out to several outputs.
+for separate local inputs or destinations. The current OpenWrt packages
+instead provide one singleton procd service; see
+[OpenWrt Deployment](OpenWrt-Deployment). A process does not combine inputs or
+fan out to several outputs.
 
 `nmea_sproxy` scans supported local input for literal `!AIVDM` and `!AIVDO`
 sentences and forwards each extracted sentence separately. It forwards the NMEA
@@ -34,7 +35,8 @@ Current local input modes are:
 
 - UDP input through the backward-compatible top-level `listen_ip` and
   `listen_port` form;
-- physical serial or USB virtual COM input with `input.type: serial`.
+- physical serial input, including USB virtual serial devices exposed by the
+  operating system, with `input.type: serial`.
 
 Current output modes are:
 
@@ -423,7 +425,7 @@ Serial input:
 ```yaml
 input:
   type: serial
-  port: /dev/serial/by-id/usb-SRT_Marine_Technology_Ltd._AIS_Virtual_COM_Port_<device-id>-if00
+  port: /dev/serial/by-id/<receiver-specific-name>
   baudrate: 38400
   bytesize: 8
   parity: N
@@ -432,6 +434,10 @@ input:
   reconnect_delay: 5
   max_line_bytes: 4096
 ```
+
+That persistent alias is a conventional-Linux example. OpenWrt does not
+guarantee `/dev/serial/by-id/...`; use the serial device actually exposed on
+the system and see [OpenWrt serial-device names](OpenWrt-Deployment#serial-device-names).
 
 Windows serial port strings such as `COM4` are also accepted in manual mode.
 The proxy serial reader uses its own bounded thread-to-async queue. If that

@@ -1,9 +1,11 @@
 # Quick Start
 
 This page shows the repository-checkout and conventional-Linux systemd
-workflows. For the native OpenWrt 25.12 APK/procd workflow, see
-[OpenWrt Deployment](OpenWrt-Deployment). Docker installation is not current
-project functionality and is not documented here.
+workflows. Signed OpenWrt 25.12 APK/procd packages are published for `x86_64`
+and `mips_24kc`; use [OpenWrt Deployment](OpenWrt-Deployment) for repository
+installation, architecture selection, storage and extroot planning, serial
+drivers, and troubleshooting. Docker installation is not current project
+functionality and is not documented here.
 
 ## Repository Mode
 

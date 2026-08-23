@@ -27,8 +27,8 @@ The current Python service implements:
 - hard-bounded UDPSEC handshake replay, pending-session, active-session, and
   private per-session nonce state;
 - repository-managed conventional-Linux systemd and lifecycle-script support;
-- signed OpenWrt 25.12 x86_64 APK packages with procd integration for
-  AISMixer and the singleton `nmea_sproxy` service. See
+- signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK packages with procd
+  integration for AISMixer and the singleton `nmea_sproxy` service. See
   [OpenWrt Deployment](OpenWrt-Deployment).
 
 Campaign C completed the current data-representation foundation:

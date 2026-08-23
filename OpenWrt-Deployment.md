@@ -1,34 +1,83 @@
 # OpenWrt Deployment
 
-OpenWrt R2 is the current packaged deployment path for running AISMixer and
-`nmea_sproxy` as native OpenWrt services. This page covers the published
-operator interface: repository trust, installation, package layout,
-configuration, service lifecycle, endpoint identities, and UDPSEC trust
-provisioning.
+OpenWrt 25.12 is a production-oriented edge deployment environment for
+AISMixer and `nmea_sproxy`. The signed packages run the current Python
+implementation as OpenWrt services managed by procd. This page covers
+repository trust, architecture selection, storage planning, installation,
+service lifecycle, endpoint identities, UDPSEC trust, and physical serial AIS
+ingress.
 
 ## Supported scope
 
+The currently published package repositories are:
+
+| OpenWrt version | Package architecture | Repository index |
+| --- | --- | --- |
+| OpenWrt 25.12 | `x86_64` | [`https://aismixer.net/openwrt/25.12/x86_64/packages.adb`](https://aismixer.net/openwrt/25.12/x86_64/packages.adb) |
+| OpenWrt 25.12 | `mips_24kc` | [`https://aismixer.net/openwrt/25.12/mips_24kc/packages.adb`](https://aismixer.net/openwrt/25.12/mips_24kc/packages.adb) |
+
+Both architectures use the same AISMixer repository signing key. Select only
+the repository whose package architecture matches the official OpenWrt feeds
+configured on the device.
+
 | Item | Current published support |
 | --- | --- |
-| OpenWrt release | OpenWrt 25.12 |
-| Published target | x86_64 only |
 | Repository format | Signed APK v3 repository |
 | Published package version | `0.2.0-r2` for all three packages |
 | Runtime implementation | Python |
 | Service manager | procd through `/etc/init.d` scripts |
 | Distribution | Signed public repository at `aismixer.net` |
 
-x86_64 is the first published and validated OpenWrt target, and all three
-published APK manifests identify their architecture as x86_64. The current
-Python-and-shell payload is not inherently x86-specific, but no ARM, AArch64,
-or MIPS repository is published or supported yet. Do not use the x86_64 feed
-on another architecture.
+The current packages do not provide a native C runtime, UCI integration, or
+OpenWrt multi-instance services. See
+[Current package boundaries and planned work](#current-package-boundaries-and-planned-work)
+for that implemented/planned boundary.
 
-R2 does not provide a native C runtime, UCI integration, or OpenWrt
-multi-instance services. The published packages were validated through signed
-repository, clean-install, reboot, plain-UDP, serial, and UDPSEC runtime
-acceptance; this page documents the resulting operator interface rather than
-the release-validation history.
+## Select the package architecture
+
+Some tools report a broad machine architecture rather than the architecture
+used in package-feed paths. For example:
+
+```sh
+apk --print-arch
+```
+
+may report `mips`, while the official OpenWrt package feeds configured for the
+device use `mips_24kc`. Do not guess the AISMixer repository architecture from
+`apk --print-arch` alone. Match the architecture segment used by the official
+OpenWrt package feeds.
+
+On OpenWrt 25.12, inspect the configured distribution feeds, for example:
+
+```sh
+grep '/packages/' /etc/apk/repositories.d/distfeeds.list
+```
+
+If that filter does not show enough context, inspect the file directly:
+
+```sh
+cat /etc/apk/repositories.d/distfeeds.list
+```
+
+`/etc/apk/repositories.d/distfeeds.list` is the current OpenWrt 25.12 layout;
+future OpenWrt releases may organize repository configuration differently.
+
+## Plan writable storage
+
+The current OpenWrt packages use the Python implementation and dependencies
+that include cryptographic and serial libraries. Their installed footprint
+therefore requires materially more writable space than a minimal OpenWrt
+installation. Check the active root filesystem before installation:
+
+```sh
+df -h /
+```
+
+Package installation writes into the active OpenWrt overlay. If internal
+writable storage is insufficient, extroot is a standard OpenWrt deployment
+option for placing that overlay on external storage. Extroot is not mandatory
+when the device already has sufficient writable space. When services depend on
+external storage, choose storage that is stable and available during boot.
 
 ## Package model
 
@@ -74,33 +123,40 @@ tool is `/usr/lib/aismixer/tools/aismixer_keys.py`.
 
 ## Signed repository and trust bootstrap
 
-The public repository endpoints are:
+The repository trust material is:
 
 - public key:
   [`https://aismixer.net/openwrt/keys/aismixer-openwrt.pem`](https://aismixer.net/openwrt/keys/aismixer-openwrt.pem);
 - public-key SHA-256:
-  `170d30219e0e05d59898cd8ccd5ec9804e915df7882ab56b8e869ef6e99c8f9c`;
-- OpenWrt 25.12 x86_64 repository:
-  [`https://aismixer.net/openwrt/25.12/x86_64/packages.adb`](https://aismixer.net/openwrt/25.12/x86_64/packages.adb).
+  `170d30219e0e05d59898cd8ccd5ec9804e915df7882ab56b8e869ef6e99c8f9c`.
+
+The `x86_64` and `mips_24kc` indexes listed above are both signed with this
+key.
 
 Run the following as `root`. It adds the AISMixer feed without replacing any
-operator-defined custom repositories:
+operator-defined custom repositories. Set `AISMIXER_ARCH` only after matching
+it to the architecture used by the configured official feeds:
 
 ```sh
+AISMIXER_ARCH='x86_64'
+# or:
+# AISMIXER_ARCH='mips_24kc'
+
 wget -O /etc/apk/keys/aismixer-openwrt.pem \
   https://aismixer.net/openwrt/keys/aismixer-openwrt.pem
 
 chmod 0644 /etc/apk/keys/aismixer-openwrt.pem
 
 REPO_FILE=/etc/apk/repositories.d/customfeeds.list
-REPO_URL='https://aismixer.net/openwrt/25.12/x86_64/packages.adb'
+REPO_URL="https://aismixer.net/openwrt/25.12/${AISMIXER_ARCH}/packages.adb"
 
 grep -qxF "$REPO_URL" "$REPO_FILE" 2>/dev/null || {
-  printf '\n# AISMixer OpenWrt 25.12 x86_64 repository\n%s\n' \
-    "$REPO_URL" >> "$REPO_FILE"
+  printf '\n# AISMixer OpenWrt 25.12 %s repository\n%s\n' \
+    "$AISMIXER_ARCH" "$REPO_URL" >> "$REPO_FILE"
 }
 
 apk update
+apk add aismixer
 ```
 
 To compare the downloaded key with the published value, run:
@@ -115,12 +171,6 @@ artifacts. Downloading the key and checking its fingerprint from the same
 HTTPS origin is a useful identity and integrity check, but it is not an
 independent second trust channel or stronger authentication than the HTTPS
 bootstrap itself.
-
-Install the mixer/router package with:
-
-```sh
-apk add aismixer
-```
 
 Install the station-side proxy package with:
 
@@ -159,7 +209,7 @@ from this Wiki:
 ## Service lifecycle with procd
 
 OpenWrt does not use the systemd installation path documented for conventional
-Linux. R2 installs these procd services:
+Linux. The current packages install these procd services:
 
 ```text
 /etc/init.d/aismixer
@@ -211,7 +261,7 @@ for control semantics and authorization boundaries.
 
 ### nmea_sproxy startup
 
-OpenWrt R2 provides one singleton `nmea_sproxy` service using
+The current OpenWrt package provides one singleton `nmea_sproxy` service using
 `/etc/nmea_sproxy/config.yaml`. It does not provide the conventional-Linux
 `nmea_sproxy@name` systemd template model.
 
@@ -234,7 +284,7 @@ Two unrelated trust domains are involved:
 
 1. **APK repository signing identity** authenticates repository and package
    artifacts to APK after the repository public key is trusted. Its private
-   key is not shipped to routers.
+   key is not shipped to OpenWrt hosts.
 2. **AISMixer/UDPSEC endpoint identities** authenticate the mixer and station
    to each other. Their private keys are generated locally on the OpenWrt host.
 
@@ -362,7 +412,7 @@ The output types are:
 - explicit plain UDP through `output.type: udp`, for a trusted LAN, VPN, or
   equivalent external security boundary.
 
-Each R2 proxy process still represents one local input to one network output.
+Each proxy process represents one local input to one network output.
 See [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for configuration
 and transport details.
 
@@ -372,10 +422,22 @@ uses named targets and target-scoped deduplication. See
 [Routing Engine](Routing-Engine); OpenWrt packaging does not change those
 semantics.
 
-### USB virtual serial receivers
+## Physical serial input
 
-Serial input uses a normal device path. `/dev/ttyACM0` is one example, not a
-universal path:
+`nmea_sproxy` supports physical serial input, including USB virtual serial
+devices exposed by the operating system. It consumes a serial device path
+through pySerial; it does not implement USB device drivers.
+
+Common device classes are:
+
+| Connection | Typical serial device | Driver boundary |
+| --- | --- | --- |
+| Native UART | `/dev/ttyS*` or another platform-specific TTY path | Platform UART support |
+| USB CDC ACM | `/dev/ttyACM*` | CDC ACM kernel support |
+| USB-UART adapter such as FTDI, CP210x, or CH34x | `/dev/ttyUSB*` | Chipset-appropriate USB-serial kernel support |
+
+Use the actual device path discovered on the system. `/dev/ttyACM0` in this
+example is not a universal or persistent path:
 
 ```yaml
 input:
@@ -390,32 +452,85 @@ input:
   max_line_bytes: 4096
 ```
 
-A USB virtual serial receiver may need an OpenWrt kernel driver before a
-`/dev/tty*` device appears. For a USB CDC ACM device, install:
+### Kernel-driver handling
+
+The driver required for a serial endpoint may be built into the OpenWrt
+kernel, already installed as a kernel module, or available through the matching
+OpenWrt `kmod` package. A device with USB ports does not necessarily include
+CDC ACM support in its installed image.
+
+For a CDC ACM receiver, check whether the package is installed:
+
+```sh
+apk info -e kmod-usb-acm
+```
+
+If CDC ACM support is needed, is not already built in or installed, and the
+matching OpenWrt feed provides it, install:
 
 ```sh
 apk add kmod-usb-acm
 ```
 
-After the driver loads and binds, a CDC ACM device typically appears as
-`/dev/ttyACM0`, `/dev/ttyACM1`, and so on. Check recent kernel messages and
-device nodes with:
+When the matching driver is available, OpenWrt hotplug and kmodloader normally
+handle module loading and device binding automatically. Manual boot-time
+`modprobe` commands are not part of the normal setup.
+
+`kmod-usb-acm` is conditional hardware support, not a mandatory
+`nmea_sproxy` dependency. UDP input and native UART input do not require it.
+USB-UART devices using FTDI, CP210x, CH34x, or another chipset require their
+matching OpenWrt driver when that support is not already present.
+
+### Serial-device names
+
+`/dev/ttyACM0` or `/dev/ttyUSB0` is the serial character device presented
+through the Linux TTY layer. `/dev/serial/by-id/...` is a persistent
+userspace-created alias commonly available on full Linux distributions, but
+OpenWrt does not guarantee that this alias exists. Inspect what the kernel and
+hotplug system actually created:
 
 ```sh
 dmesg | tail -n 30
-ls -l /dev/ttyACM* 2>/dev/null
+logread | tail -n 30
+ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
 ```
 
-A successful binding can look like:
+Numbering such as `ttyACM0` versus `ttyACM1`, or `ttyUSB0` versus `ttyUSB1`, is
+not inherently persistent when several similar devices are attached. Confirm
+the mapping after hardware or boot-order changes.
 
-```text
-cdc_acm 1-1:1.0: ttyACM0: USB ACM device
+### Optional raw serial verification
+
+Because pySerial is already part of the `nmea_sproxy` serial deployment, it is
+the preferred bounded raw-input check. Substitute the actual device path:
+
+```sh
+python3 - <<'PY'
+import serial
+
+ser = serial.Serial(
+    port="/dev/ttyACM0",
+    baudrate=38400,
+    bytesize=8,
+    parity="N",
+    stopbits=1,
+    timeout=2.0,
+)
+
+for _ in range(20):
+    line = ser.readline()
+    if line:
+        print(line.decode("ascii", errors="replace").rstrip())
+
+ser.close()
+PY
 ```
 
-`kmod-usb-acm` is hardware-specific, not a universal `nmea_sproxy` runtime
-requirement or package dependency. UDP input does not need it, a native UART
-does not need it, and USB-to-serial devices using other chipsets may require
-their own OpenWrt kernel driver instead.
+`/dev/ttyACM0` is only an example. Use the device path discovered on the
+system. `38400 8N1` (38400 baud, 8 data bits, no parity, and one stop bit) is a
+common AIS/NMEA serial configuration, but the receiver's own configuration is
+authoritative. Seeing `!AIVDM` or `!AIVDO` data verifies the receiver, TTY, and
+pySerial path independently of `nmea_sproxy`.
 
 OpenWrt images may omit `stty`. For optional serial diagnostics, install:
 
@@ -429,68 +544,51 @@ Then inspect the endpoint, for example:
 stty -F /dev/ttyACM0 -a
 ```
 
-`coreutils-stty` is diagnostic tooling only. `nmea_sproxy` does not require it
-because pySerial configures the serial endpoint itself. A common AIS NMEA 0183
-high-speed serial configuration is 38400 baud, 8 data bits, no parity, and one
-stop bit, but the operator must use the receiver manufacturer's specified
-settings.
+`coreutils-stty` is optional diagnostic tooling, not a runtime dependency.
+pySerial configures the endpoint used by `nmea_sproxy`.
 
-Because `python3-pyserial` is already an `nmea_sproxy` package dependency, an
-operator can test the exact device path with a bounded read before starting the
-service:
+### Non-TTY USB devices
 
-```sh
-python3 - <<'PY'
-import time
-import serial
+If a physical receiver uses a vendor-specific USB protocol and the operating
+system does not expose it as a serial TTY device, the current
+`nmea_sproxy` pySerial input cannot consume that device directly. Such hardware
+requires either an appropriate operating-system or kernel driver that exposes
+a serial endpoint, or a future separate input backend.
 
-with serial.Serial(
-    "/dev/ttyACM0",
-    baudrate=38400,
-    bytesize=8,
-    parity="N",
-    stopbits=1,
-    timeout=1,
-) as s:
-    print("opened:", s.name, flush=True)
+## Startup on resource-constrained targets
 
-    total = 0
-    deadline = time.monotonic() + 15
+On resource-constrained OpenWrt systems, cold-starting Python, loading modules
+from flash or extroot, and importing cryptographic and parser dependencies may
+make `aismixer`, `nmea_sproxy`, or `aismixerctl` take a few seconds to begin
+execution. This is startup and import latency. Long-running daemon services do
+not pay that startup cost for each AIS packet, and page cache may make later
+launches faster. This observation is not a throughput or capacity benchmark.
 
-    while time.monotonic() < deadline:
-        data = s.read(512)
-        if data:
-            total += len(data)
-            print(repr(data), flush=True)
+## OpenWrt 25.12 mips_24kc validation
 
-    print("total bytes:", total)
-PY
+The published OpenWrt 25.12 `mips_24kc` package path has been functionally and
+operationally validated end to end with:
+
+```text
+physical AIS serial source
+  -> nmea_sproxy
+  -> authenticated mutual-ECDHE UDPSEC
+  -> AISMixer UDPSEC ingress
+  -> processing
+  -> egress
+  -> aismixerctl runtime control and statistics
+  -> procd service operation
 ```
 
-Seeing `!AIVDM` or `!AIVDO` data verifies the receiver to kernel driver to
-`/dev/tty*` to pySerial path independently of `nmea_sproxy`.
-
-One real-hardware acceptance unit identified as USB VID:PID `27c5:0602`,
-manufacturer `SRT Marine Technology Ltd.`, and product `AIS Virtual COM Port`.
-It exposed CDC ACM interfaces and OpenWrt bound it through `cdc_acm` as
-`/dev/ttyACM0`.
-
-> During this EM-Trak/SRT AIS Virtual COM Port test, the device enumerated
-> successfully on one USB 3 host port but produced no serial data. Reading the
-> COM port directly under Windows reproduced the symptom. Moving the receiver
-> to a USB 2 port restored AIS data immediately. This is one observed
-> hardware/host-controller compatibility case, not a general requirement for
-> EM-Trak, SRT, CDC ACM, USB 3, or OpenWrt systems.
-
-For this specific acceptance unit, the completed R2 real-hardware test directly
-observed the full path: physical EM-Trak AIS receiver -> USB CDC ACM -> OpenWrt
-`/dev/ttyACM0` -> pySerial / `nmea_sproxy` -> authenticated UDPSEC -> AISMixer ->
-processing -> UDP egress.
+The validation also demonstrated bounded ingress, processing, and egress
+operation without observed processing failures or queue backpressure during
+the validation run. This was functional and operational validation, not a
+controlled throughput or capacity benchmark, and it does not guarantee
+performance for every `mips_24kc` system.
 
 ## Compact operational verification
 
-The following commands answer the usual post-install questions without
-reproducing the R2 release-acceptance sequence:
+The following commands answer the usual post-install questions:
 
 ```sh
 apk list -I | grep -E '^(aismixer|nmea_sproxy)-'
@@ -527,10 +625,10 @@ apk add --upgrade aismixer
 apk add --upgrade nmea_sproxy
 ```
 
-Run only the package commands relevant to the router. APK resolves updates to
-`aismixer-common` as a dependency. For a UDPSEC relation, keep both endpoints
-on compatible runtime versions and restart the affected services after the
-targeted package update.
+Run only the package commands relevant to the OpenWrt host. APK resolves
+updates to `aismixer-common` as a dependency. For a UDPSEC relation, keep both
+endpoints on compatible runtime versions and restart the affected services
+after the targeted package update.
 
 Declared conffiles are intended to retain operator configuration. Endpoint
 identity files are locally generated rather than package payload and must not
@@ -538,23 +636,22 @@ be replaced during an upgrade. Review package-manager messages and the
 effective configuration before restarting. Do not use a global `apk upgrade`
 as an AISMixer update procedure.
 
-## R2 boundary and R3 handoff
+## Current package boundaries and planned work
 
-R2 provides:
+The current packages provide:
 
-- native OpenWrt packages in a signed repository;
+- signed OpenWrt APK packages;
 - procd lifecycle integration;
 - the local configuration and key layout documented above;
 - independent installation of AISMixer and `nmea_sproxy`;
 - one singleton OpenWrt `nmea_sproxy` service; and
 - safe UDPSEC startup preflight before the runtime is launched.
 
-R3 is future work. It may introduce UCI integration, named multiple
-`nmea_sproxy` procd instances, and router-oriented configuration integration.
-No R3 behavior, syntax, or service model is implemented or promised here. The
-conventional-Linux `nmea_sproxy@name` systemd model will not simply be copied
-to OpenWrt; any multi-instance design will use an OpenWrt-native model defined
-by that future work.
+Future work may introduce UCI integration, named multiple `nmea_sproxy` procd
+instances, and OpenWrt-oriented configuration integration. No such behavior,
+syntax, or service model is implemented or promised. The conventional-Linux
+`nmea_sproxy@name` systemd model will not simply be copied to OpenWrt; any
+multi-instance design will require a separately defined OpenWrt-specific model.
 
 ## Further documentation
 
