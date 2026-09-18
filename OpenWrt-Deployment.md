@@ -23,7 +23,7 @@ configured on the device.
 | Item | Current published support |
 | --- | --- |
 | Repository format | Signed APK v3 repository |
-| Published package version | `0.2.0-r2` for all three packages |
+| Published package version | `0.2.1-r4` for all three packages |
 | Runtime implementation | Python |
 | Service manager | procd through `/etc/init.d` scripts |
 | Distribution | Signed public repository at `aismixer.net` |

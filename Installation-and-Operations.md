@@ -20,7 +20,7 @@ Installed `aismixer` files use:
 The repository-managed systemd unit contains:
 
 ```text
-Description=AISMixer Service
+Description=aismixer service
 RuntimeDirectory=aismixer
 RuntimeDirectoryMode=0755
 ```
