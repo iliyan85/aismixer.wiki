@@ -15,7 +15,7 @@ The contract covers observable behavior for:
 - multipart assembly and lifecycle outcomes;
 - processor-owned TAG metadata;
 - single and multipart deduplication;
-- secure replay, pending-session, active-session, and per-owner nonce state;
+- UDPSECv2 session, key-epoch, replay, liveness, and path-migration state;
 - routing snapshot timing and compiled numeric target matching;
 - bounded runtime queues, processing admission, and backpressure;
 - processor-instance ownership and reset lifecycle;
@@ -75,10 +75,11 @@ Unless an explicitly documented wall-clock protocol rule applies, process-local 
 
 > Live while `age < ttl` and expired when `age >= ttl`.
 
-Exact duplicates do not refresh dedup entries, multipart groups, handshake
-replay records, or data-nonce records. Unique multipart progress and fully
-validated active secure traffic are the relevant refresh cases; pending-session
-lifetime is not refreshed.
+Exact duplicates do not refresh dedup entries, multipart groups, or handshake
+replay records. UDPSEC DATA nonces have no TTL at all: an admitted nonce is
+retained for as long as its key epoch is usable. Unique multipart progress and
+fully validated active secure traffic are the relevant refresh cases;
+pending-session lifetime is not refreshed.
 
 See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) for the comparative owner model.
 
@@ -113,7 +114,7 @@ AssemblyKey = tuple[str, str, str, int]
 # (assembler identity, sequential ID, channel, declared total)
 ```
 
-The runtime assembler identity is the ingress peer IP and port. It is distinct from routing `source_id`. TAG `g` and the current fragment ordinal are not `AssemblyKey` fields.
+The runtime assembler identity is the ingress peer IP and port for plain UDP, and the authenticated session's assembly namespace for UDPSEC. It is distinct from routing `source_id`. TAG `g` and the current fragment ordinal are not `AssemblyKey` fields.
 
 Production calls `feed_parsed_outcome()` with fragment metadata already
 retained by `ParsedSentence`. The legacy string APIs `feed()` and
@@ -169,31 +170,27 @@ See [Deduplication](Deduplication).
 
 ## Secure local state
 
-`SecureState` is the process-local owner for:
+Section 11 of the canonical contract is its largest part. In outline:
 
-- verified handshake replay records;
-- pending secure sessions;
-- active secure sessions; and
-- accepted data nonces privately scoped to each pending or active session.
+| Contract topic | Summary | Wiki page |
+| --- | --- | --- |
+| Protocol identity | UDPSEC protocol version `2`; no negotiation, downgrade, or legacy parser; epoch-aware DATA framing; both endpoints upgraded together | [UDPSECv2](UDPSECv2) |
+| Ownership layers | `LogicalSession`, its current `CryptoEpoch`, and its `PathState` are separate layers | [UDPSECv2: session model](UDPSECv2#session-model) |
+| Identity | Pending candidates are keyed by listener and exact peer address; active sessions by listener and mixer-issued session locator | [UDPSECv2](UDPSECv2#session-model) |
+| Establishment | Signed ClientHello and ServerHello, pending state, strict encrypted sequence-zero confirmation, then promotion; a pending candidate never disturbs an active session | [UDPSECv2: establishment](UDPSECv2#session-establishment) |
+| Replay | Per-epoch nonce ledgers with no TTL; current-epoch exhaustion fails closed and ends the session | [UDPSECv2: replay protection](UDPSECv2#replay-protection) |
+| Liveness | One outstanding ping, same-sequence retransmission, terminal bound at last authenticated evidence plus `peer_timeout`, evidence before verdict | [Mobile Session Continuity](Mobile-Session-Continuity#class-a--liveness-recovery) |
+| Key-epoch refresh | Four authenticated control messages renew keys inside the same session | [UDPSECv2: key-epoch refresh](UDPSECv2#key-epoch-refresh) |
+| Path migration | One candidate, return-routability proof, bounded challenge retransmission, atomic commit, short retired-path grace | [Mobile Session Continuity](Mobile-Session-Continuity#class-b--authenticated-path-migration) |
+| Composition (11.1–11.3) | Migration, refresh, and lifecycle bindings; adversarial hardening; end-to-end continuity | [Mobile Session Continuity](Mobile-Session-Continuity#how-the-mechanisms-compose) |
+| Field diagnostics (11.4) | Observed-endpoint and path-generation display, migration log lines | [UDPSECv2: observing sessions](UDPSECv2#observing-sessions) |
 
-Network policy is checked before secure-state clocks, cryptography, cleanup, or mutation. Allowed packets use one monotonic observation for local lifecycle decisions. Wall time remains separate for handshake freshness, pong timestamps, and diagnostics.
+Network policy is checked before any secure-state clock read, cryptography,
+cleanup, or mutation. Monotonic time owns every local UDPSEC lifetime; wall time
+is used only for the 30-second handshake window and protocol timestamps. All
+secure state is hard-bounded, non-durable, process-local, and lost at restart.
 
-An authenticated ClientHello and ServerHello install pending state with separate
-C2S and S2C AES-GCM owners; they do not replace a same-address active session.
-Promotion requires a pending-C2S DATA packet containing a strict sequence-zero
-confirmation ping for the authenticated station. Its nonce is admitted before
-promotion. Promotion transfers both directional owners and the pending nonce set
-to active state, replaces a same-address active session as one transition, and
-returns a sequence-zero pong under the promoted S2C owner.
-
-Replay and nonce duplicates do not refresh retention. Pending lifetime is fixed
-from creation and is not refreshed by traffic. Active sessions are touched only
-by promotion or fully validated encrypted active ping/NMEA traffic; liveness has
-no unencrypted control path. Secure replay, pending, active, and per-owner nonce
-state are independently hard-bounded, traffic-cleaned, non-durable, and lost at
-restart.
-
-See [UDPSEC Security and State](Security-Model) for verified limits, replacement rules, and trust boundaries.
+See [Security Model](Security-Model) for trust boundaries.
 
 ## Routing snapshot boundary
 
@@ -333,8 +330,9 @@ delivery, retry, rollback, replay, or recovery guarantee after partial output.
 ## Process-local runtime supervision
 
 One process-local supervisor owns every essential top-level task: plain UDP and
-UDPSEC producers, ingress fan-in, the processor stage, and the egress stage.
-Tasks are created lazily from role-named specifications; partial task-creation
+UDPSEC producers, ingress fan-in, the processor stage, the egress stage, the
+sparse statistics heartbeat, and, when UDPSEC is configured, the secure-state
+maintenance task. Tasks are created lazily from role-named specifications; partial task-creation
 failure closes the rejected coroutine and cleans already-created tasks. Fan-in
 privately owns and supervises its per-input reader tasks, and an empty fan-in
 remains idle until cancellation. The first real task failure is propagated; an

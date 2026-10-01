@@ -1,166 +1,250 @@
 # Installation and Operations
 
-This page documents the conventional-Linux installed layout and systemd
-lifecycle behavior for `aismixer` and `nmea_sproxy`. OpenWrt 25.12 uses APK
-packages and procd; see [OpenWrt Deployment](OpenWrt-Deployment).
+This page covers the repository-managed deployment on Debian-family hosts with
+systemd, such as Debian, Ubuntu, and Raspberry Pi OS. The installers check
+their dependencies as Debian packages. OpenWrt uses signed APK packages and
+procd instead; see [OpenWrt Deployment](OpenWrt-Deployment). A Raspberry Pi is
+one deployment platform among others, typically as a station next to a
+receiver; nothing in AISMixer is specific to it.
 
-## `aismixer` Layout
+> **Which version you install.** A fresh `git clone` installs current `main`,
+> which includes unreleased UDPSECv2 session continuity. To match stations
+> running the OpenWrt `0.2.1-r4` packages, install from the `v0.2.1` tag
+> instead (`git checkout v0.2.1` before running the installer). Either way,
+> install the mixer and its UDPSEC stations from the same source; see
+> [Release and Compatibility](Release-and-Compatibility).
 
-Installed `aismixer` files use:
+Systematic verification of the installers, services, UDPSEC, and control
+socket on Linux and Raspberry Pi hosts is still listed as remaining
+deployment-hardening work on the [Roadmap](Roadmap).
 
-```text
-/opt/aismixer
-/etc/aismixer
-/etc/aismixer/keys
-/etc/systemd/system/aismixer.service
-/usr/local/bin/aismixerctl
-/run/aismixer
-```
+## `aismixer` on Debian-family hosts
 
-The repository-managed systemd unit contains:
-
-```text
-Description=aismixer service
-RuntimeDirectory=aismixer
-RuntimeDirectoryMode=0755
-```
-
-It does not define `User=`, `Group=`, `DynamicUser=`, or a dedicated service account.
-
-The system service therefore uses the system manager's default account unless an operator supplies a unit override. With the default root-owned runtime directory and a `0660` control socket, access may effectively be root-only until the operator deliberately defines ownership or group policy.
-
-`/run/aismixer` is temporary runtime state. systemd creates it before the installed service starts and removes it after service stop.
-
-## `aismixer` Lifecycle Scripts
-
-The scripts are root/sudo aware. Root runs privileged operations directly. A non-root user uses `sudo` when available. A non-root user without `sudo` receives an early error.
-
-`install.sh`:
-
-- installs runtime files to `/opt/aismixer`;
-- installs the repository-managed unit to `/etc/systemd/system/aismixer.service`;
-- installs `/usr/local/bin/aismixerctl`;
-- preserves existing `/etc/aismixer/config.yaml` and `/etc/aismixer/udp_alias_map.yaml`;
-- preserves existing server keys;
-- creates `authorized_keys.yaml` only when missing;
-- reloads systemd;
-- enables but does not start the `aismixer` service.
-
-`update.sh`:
-
-- refreshes installed runtime files;
-- refreshes the systemd unit and `aismixerctl` wrapper;
-- does not modify `/etc/aismixer`;
-- reloads systemd;
-- restarts the `aismixer` service.
-
-`uninstall.sh`:
-
-- stops and disables the `aismixer` service when present;
-- removes `/opt/aismixer`, the unit, and `/usr/local/bin/aismixerctl`;
-- preserves `/etc/aismixer` by default;
-- removes `/etc/aismixer`, including configuration and keys, only with `--purge-config`.
-
-## `aismixer` Operations
-
-Run directly from the main repository:
+### Install
 
 ```bash
-python3 aismixer.py
+sudo apt install python3-setproctitle python3-yaml python3-cryptography
+git clone https://github.com/iliyan85/aismixer
+cd aismixer
+./install.sh
 ```
 
-Installed service workflow:
+The lifecycle scripts run directly as root, use `sudo` for another user, and
+stop with an explanation if neither is possible. `install.sh`:
+
+- checks the three Debian packages and prints the `apt install` command for a
+  missing one;
+- installs the Python runtime, `core/`, and `tools/` under `/opt/aismixer`;
+- seeds `/etc/aismixer/config.yaml` and `udp_alias_map.yaml` only when absent,
+  creates `/etc/aismixer/keys` with mode `0700`, and creates an empty
+  `authorized_keys.yaml` only when absent;
+- installs `/etc/systemd/system/aismixer.service` and
+  `/usr/local/bin/aismixerctl`; and
+- reloads systemd and enables the service at boot **without starting it**.
+
+### Layout
+
+| Path | Contents | Install and update |
+| --- | --- | --- |
+| `/opt/aismixer` | Runtime code and the key tool | Replaced by `update.sh` |
+| `/etc/aismixer/config.yaml` | Operator configuration | Seeded once, then preserved |
+| `/etc/aismixer/udp_alias_map.yaml` | Optional plain-UDP alias map | Seeded once, then preserved |
+| `/etc/aismixer/authorized_keys.yaml` | Authorized UDPSEC stations | Created empty once, then preserved |
+| `/etc/aismixer/keys/` | Mixer UDPSEC identity | Preserved; never shipped |
+| `/run/aismixer/` | Runtime directory for the control socket | Created by systemd while the service runs, removed after stop |
+| `/usr/local/bin/aismixerctl` | Operator CLI wrapper | Replaced by `update.sh` |
+
+### The systemd unit
+
+The repository unit runs `/usr/bin/python3 -u /opt/aismixer/aismixer.py` with
+`Restart=always`, `RuntimeDirectory=aismixer`, and
+`RuntimeDirectoryMode=0755`. Unbuffered output lets the sparse `Runtime:`
+status lines reach the journal promptly.
+
+The unit sets no `User=` or `Group=`, so the service runs as root. Operators who
+want privilege separation must create a dedicated account and add matching
+directives themselves. With the default root-owned socket and mode `"0660"`,
+local control is effectively root-only until such a policy is defined.
+
+### Before the first start
+
+The seeded configuration has broad listeners (UDPSEC on port 19999, plain UDP on
+17778 for IPv4 and 17770 for IPv6) without application allow-lists, and two
+example forwarders on `127.0.0.1`. Before starting, set listen addresses and
+ports, `allow_from`, forwarders, routing, host firewall rules, and UDPSEC
+authorization for the deployment. A minimal example is in
+[Quick Start](Quick-Start#2-write-a-minimal-configuration). This Wiki's UDPSEC
+examples use port 17779; whichever port the mixer listens on, every station's
+`output.port` must match it.
 
 ```bash
-bash ./install.sh
+sudoedit /etc/aismixer/config.yaml
+sudoedit /etc/aismixer/authorized_keys.yaml
 sudo systemctl start aismixer
 sudo systemctl status aismixer
+sudo journalctl -u aismixer -f
 ```
 
-The optional runtime control socket remains disabled unless `control.unix.enabled: true` is configured. See [Runtime Routing Control](Runtime-Routing-Control).
+**Server identity.** The mixer prepares its UDPSEC identity only when
+`sec_inputs` configures secure ingress; a plain-UDP-only configuration creates
+no keys. When secure ingress is active, an entirely absent key pair is
+generated, a valid pair is kept, and partial, invalid, or mismatched material
+stops startup without being replaced. If the private key is the intended
+identity, the public half can be repaired explicitly:
 
-## nmea_sproxy Layout
-
-Installed `nmea_sproxy` files use:
-
-```text
-/opt/nmea_sproxy
-/etc/nmea_sproxy
-/etc/nmea_sproxy/config.yaml
-/etc/nmea_sproxy/instances
-/etc/nmea_sproxy/keys
-/etc/systemd/system/nmea_sproxy.service
-/etc/systemd/system/nmea_sproxy@.service
+```bash
+sudo python3 /opt/aismixer/tools/aismixer_keys.py server --repair-public
 ```
 
-The singleton service reads `/etc/nmea_sproxy/config.yaml`.
+Restart `aismixer` after editing `authorized_keys.yaml`; it is read at startup.
 
-Template instances read:
+### Update
 
-```text
-/etc/nmea_sproxy/instances/<operator-name>.yaml
+```bash
+git pull --ff-only
+./update.sh
+systemctl status aismixer
 ```
 
-## nmea_sproxy Lifecycle Scripts
+`update.sh` refreshes `/opt/aismixer`, the unit, and the CLI wrapper, reloads
+systemd, and runs `systemctl restart aismixer`. The restart also starts a
+service that was intentionally stopped. Configuration and keys under
+`/etc/aismixer` are not modified. Update UDPSEC stations in the same
+maintenance window (see [Coordinated UDPSEC updates](#coordinated-udpsec-updates)).
+
+### Uninstall
+
+`./uninstall.sh` stops and disables the service and removes `/opt/aismixer`,
+the unit, and the CLI wrapper, keeping `/etc/aismixer`.
+`./uninstall.sh --purge-config` additionally deletes `/etc/aismixer`, including
+configuration and key material. Use it only when that is intended.
+
+### Local control
+
+Local control is disabled until `control.unix.enabled: true` is configured (see
+[Configuration](Configuration#runtime-control)). The default client socket is
+`/run/aismixer/control.sock`:
+
+```bash
+sudo aismixerctl status
+sudo aismixerctl show statistics
+```
+
+See [Runtime Routing Control](Runtime-Routing-Control) and
+[Runtime Observability](Runtime-Observability).
+
+## `nmea_sproxy` on Debian-family hosts
+
+### Install
+
+```bash
+sudo apt install python3-setproctitle python3-yaml python3-cryptography python3-serial
+git clone https://github.com/iliyan85/aismixer
+cd aismixer
+./nmea_sproxy/install.sh
+```
 
 `nmea_sproxy/install.sh`:
 
-- installs runtime files to `/opt/nmea_sproxy`;
-- installs the shared `core/network_policy.py`, `core/udpsec_crypto.py`, and
-  `core/udpsec_protocol.py` modules required by the installed proxy layout;
-- creates `/etc/nmea_sproxy`, `/etc/nmea_sproxy/instances`, and `/etc/nmea_sproxy/keys`;
-- preserves existing singleton config and keys;
-- generates or repairs station public key material without overwriting an existing private key;
-- installs singleton and template systemd units;
-- enables only the singleton service;
-- starts no services automatically.
+- installs the proxy, its input and output adapters, the shared `core`
+  modules it needs, and the key tool under `/opt/nmea_sproxy`;
+- seeds `/etc/nmea_sproxy/config.yaml` only when absent and creates
+  `/etc/nmea_sproxy/instances/` and `/etc/nmea_sproxy/keys/` (mode `0700`);
+- installs `nmea_sproxy.service` and `nmea_sproxy@.service`; and
+- enables only the singleton unit and starts nothing.
 
-`nmea_sproxy/update.sh` refreshes runtime, shared network-policy and UDPSEC
-modules, and unit files; reloads systemd; leaves `/etc/nmea_sproxy` untouched;
-and does not restart singleton or template instances automatically. Manually
-run proxy processes are likewise not restarted.
+It neither creates a station identity nor provisions trust. Complete
+[identity and trust](Secure-UDP-and-nmea-sproxy#identity-and-trust) before
+starting a UDPSEC relation.
 
-`nmea_sproxy/uninstall.sh` stops/disables services, removes runtime and unit files, and preserves `/etc/nmea_sproxy` by default. Use `--purge-config` to remove configuration and keys.
+### Units
 
-The repository-managed proxy units likewise do not set `User=`, `Group=`, or `DynamicUser=`. A future non-root account would also need permission to open any configured serial device and read required key material.
+| Unit | Configuration | Notes |
+| --- | --- | --- |
+| `nmea_sproxy.service` | `/etc/nmea_sproxy/config.yaml` | Enabled by the installer; not started |
+| `nmea_sproxy@<name>.service` | `/etc/nmea_sproxy/instances/<name>.yaml` | One unit per additional relation |
 
-## Coordinated UDPSEC Cutover
+Both run `/opt/nmea_sproxy/nmea_sproxy.py` as root with `Restart=always` and a
+five-second `RestartSec`, and set the process title to `nmea_sproxy` or
+`nmea_sproxy@<name>`. Do not start an incomplete UDPSEC configuration: a
+persistent configuration or trust error becomes a restart loop. Stop the unit
+before repairing it.
 
-Authenticated ephemeral P-256 ECDHE UDPSEC is an atomic endpoint cutover. The
-v0.2.0 wire handshake is intentionally incompatible with v0.1.0.
-Deploy or update both `aismixer` and `nmea_sproxy` before expecting the secure
-relation to operate; a rolling interval with one old endpoint and one current
-endpoint has no compatibility path.
+### Several relations on one host
 
-The `aismixer` update script, `update.sh`, restarts the mixer after refreshing
-its installed runtime.
-`nmea_sproxy/update.sh` does not restart proxy services. A practical sequence
-is therefore:
+```bash
+sudo cp /etc/nmea_sproxy/config.yaml /etc/nmea_sproxy/instances/boat.yaml
+sudoedit /etc/nmea_sproxy/instances/boat.yaml
+sudo systemctl enable --now nmea_sproxy@boat.service
+sudo systemctl status nmea_sproxy@boat.service
+sudo journalctl -u nmea_sproxy@boat.service -f
+```
 
-1. plan a secure-ingress interruption;
-2. deploy the matching current `aismixer` and proxy runtime files;
-3. let the `aismixer` update complete its restart;
-4. explicitly restart every affected `nmea_sproxy` singleton, template, or
-   manually run process; and
-5. verify a confirmed session and accepted secure data.
+- Instance names are free operator labels: `nmea_sproxy@yacht.service` and
+  `nmea_sproxy@balchik_roof.service` are as valid as `nmea_sproxy@boat.service`.
+- Each instance needs its own UDP listener or serial device. systemd does not
+  detect collisions in advance; a conflict appears as a runtime failure.
+- For a named-only deployment, run
+  `sudo systemctl disable --now nmea_sproxy.service`.
 
-Normal install and update operations preserve the existing long-term identity
-keys, trusted public keys, and `/etc` configuration. These files remain
-compatible with the current exchange. The runtime performs no automatic
-downgrade, old/new handshake negotiation, or conversion to plain UDP.
+### Serial devices
 
-If an operator must roll back, treat both endpoints as one compatibility unit
-and roll back their runtime code together. Plain UDP remains only a separately
-configured trusted-deployment choice, not a UDPSEC recovery mechanism.
+| Connection | Typical device |
+| --- | --- |
+| USB-UART adapter (FTDI, CP210x, CH34x) | `/dev/ttyUSB*` |
+| USB CDC ACM receiver | `/dev/ttyACM*` |
+| Native UART | `/dev/ttyS*` or another platform-specific TTY |
+| Persistent alias (udev on full distributions) | `/dev/serial/by-id/...` |
+
+- Prefer `/dev/serial/by-id/...`; `ttyUSB0`/`ttyACM0` numbering can change with
+  boot order or when another device is attached.
+- The services run as root. A manual run as another user needs permission on
+  the device, normally through the group that owns it (commonly `dialout`).
+- Attach each receiver to exactly one relation.
+- Confirm what the kernel created with `ls -l /dev/serial/by-id/ /dev/ttyUSB* /dev/ttyACM*`
+  and `dmesg | tail`. A bounded raw read with pySerial is shown in
+  [OpenWrt Deployment](OpenWrt-Deployment#optional-raw-serial-verification); it
+  works the same way on Debian.
+
+### Update and uninstall
+
+```bash
+git pull --ff-only
+./nmea_sproxy/update.sh
+sudo systemctl restart nmea_sproxy.service
+```
+
+`update.sh` refreshes the runtime, key helper, and unit files and reloads
+systemd. It does not change `/etc/nmea_sproxy`, and it neither restarts nor
+starts any relation: restart the singleton and each named instance yourself.
+
+`./nmea_sproxy/uninstall.sh` stops and disables the proxy units and removes the
+runtime and unit files, keeping `/etc/nmea_sproxy`. With `--purge-config` it
+also deletes every configuration and key there.
+
+## Coordinated UDPSEC updates
+
+UDPSEC endpoints on different release lines cannot talk to each other, and there
+is no compatibility mode. A practical sequence:
+
+1. Plan one maintenance window for the mixer and all of its stations.
+2. Update the mixer with `./update.sh`; it restarts the service.
+3. Update every station with `./nmea_sproxy/update.sh` and restart each
+   relation.
+4. Confirm `Mutual ECDHE session confirmed.` on every station and
+   `[+] Confirmed secure session for <station> @ <address>` on the mixer.
+
+Updates keep identity keys, trusted public keys, authorization files, and
+configuration. To roll back, roll back the mixer and its stations together.
+Plain UDP is a separately configured trusted-network mode, not a recovery path.
 
 ## Operational boundaries
 
-- Neither installer creates durable processing state.
-- Runtime routing and UDPSEC replay, pending, active, and private nonce state
-  are lost at restart.
-- Runtime queue, processor, egress-operation, and traffic counters are
-  process-local and restart from zero with a new service process.
-- The control socket is opt-in, POSIX-only, and authorized by filesystem permissions.
-- Install/update do not make the optional deduplication or assembler capacities YAML-configurable.
+- Neither installer creates durable processing state. A restart discards
+  runtime routing changes, UDPSEC sessions, and all runtime counters.
+- Local control is opt-in, POSIX-only, and authorized by file permissions.
+- Deduplication, assembly, queue, and UDPSEC capacities are code defaults, not
+  YAML settings.
 
-See [Operational Boundaries](Known-Limitations), [UDPSEC Security and State](Security-Model), and the retained [Operations and Deployment](Operations-and-Deployment) URL.
+See [Operational Boundaries](Known-Limitations), [Troubleshooting](Troubleshooting),
+and the retained [Operations and Deployment](Operations-and-Deployment) URL.

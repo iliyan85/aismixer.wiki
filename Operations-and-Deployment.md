@@ -7,6 +7,8 @@ Current operations documentation lives in:
 - [Quick Start](Quick-Start)
 - [Installation and Operations](Installation-and-Operations)
 - [OpenWrt Deployment](OpenWrt-Deployment)
+- [Troubleshooting](Troubleshooting)
+- [Release and Compatibility](Release-and-Compatibility)
 - [Runtime Routing Control](Runtime-Routing-Control)
 - [Network Endpoint Controls](Network-Endpoint-Controls)
 - [Operational Boundaries](Known-Limitations)

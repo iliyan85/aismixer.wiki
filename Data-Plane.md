@@ -248,9 +248,11 @@ This is an architectural distinction. For exact edge cases, see the
 
 ## Process-local runtime supervision
 
-Plain UDP producers, UDPSEC producers, ingress fan-in, the processor stage, and
-the egress stage are essential tasks supervised together within the one Python
-process. Fan-in privately owns and supervises its per-input reader tasks.
+Plain UDP producers, UDPSEC producers, ingress fan-in, the processor stage, the
+egress stage, the sparse statistics heartbeat, and (with UDPSEC configured) the
+secure-state maintenance task are essential tasks supervised together within
+the one Python process. Fan-in privately owns and supervises its per-input
+reader tasks.
 Failure or unexpected normal return ends the runtime after siblings are
 cancelled and awaited; unexpected internal cancellation is reported as a
 role-named runtime failure, while external cancellation remains

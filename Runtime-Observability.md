@@ -65,8 +65,12 @@ that a remote UDP consumer received, accepted, or processed a datagram.
 
 ## Input Traffic Statistics
 
-Each configured UDP or UDPSEC input has a row containing its runtime name and
-kind. Two pairs of counters deliberately describe different boundaries:
+Each configured UDP or UDPSEC input has a row containing its selector name, a
+human-readable display label, and its kind (`udp` or `udpsec`). The selector is
+the stable, address-independent filter value: `udp-ingress:0`, or
+`udpsec-ingress:0:secA` when the input has an `id`. The display label is the
+configured `id` or the rendered listener endpoint and is never matched by a
+filter. Two pairs of counters deliberately describe different boundaries:
 
 ```text
 transport_packets / transport_bytes
@@ -118,6 +122,30 @@ and disable operations neither pull nor reset statistics.
 `show statistics outputs [OUTPUT]`. See
 [Runtime Routing Control](Runtime-Routing-Control) for protocol parameters,
 one-shot use, and the interactive shell.
+
+## Sparse Runtime Line
+
+Independently of `debug` and of traffic volume, `aismixer` prints one summary
+line about every 60 seconds to its log:
+
+```text
+<timestamp> Runtime: rx[udp]=1200 pkts/96.00KiB accepted=1200 frames, rx[udpsec]=640 pkts/80.00KiB accepted=600 frames, processed=1800 calls, output=1750 msgs, queues processing=0/1024 egress=0/1, egress_ok=1750 egress_failed=0
+```
+
+It shows cumulative raw and accepted input traffic per ingress kind, processor
+calls, constructed output messages, current processing and egress queue depth,
+and completed and failed local egress operations. It is a convenience view of
+the same process-local counters; it is not a monitoring export.
+
+## UDPSEC Session Details
+
+UDPSEC session, key-epoch, and path-migration lifecycle counters belong to the
+secure-state component and are not part of the runtime statistics methods or
+`aismixerctl`. Operators observe UDPSEC sessions through the mixer's log lines
+(confirmed sessions, path candidates, challenge retries, committed migrations
+and refreshes) and through each station's `Runtime:` line. See
+[UDPSECv2: observing sessions](UDPSECv2#observing-sessions) and
+[Troubleshooting](Troubleshooting).
 
 Exact field invariants and edge-case accounting remain normative in the
 [main repository behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md).

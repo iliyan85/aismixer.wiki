@@ -256,6 +256,25 @@ worker boundaries. Campaign F did not introduce coordinator, ingress-worker,
 processor-worker, or egress-worker processes, multiprocessing, IPC,
 cross-process supervision or metrics aggregation, native bindings, or an ABI.
 
+## UDPSEC evolution
+
+UDPSEC changed alongside the processing campaigns:
+
+| Stage | Change |
+| --- | --- |
+| v0.1.0 | Original UDPSEC handshake |
+| v0.2.0 | Authenticated ephemeral P-256 ECDHE with signed, role-separated transcripts, independent per-direction AES-256-GCM keys, and encrypted sequence-zero confirmation; not wire-compatible with v0.1.0 |
+| v0.2.1 | Hardening: sessions isolated per physical listener, DATA nonces retained for the whole key epoch with fail-closed exhaustion, strictly matched encrypted keepalives, and an encrypted best-effort close replacing the plaintext `NOSESSION` notice |
+| Current `main`, unreleased | UDPSECv2: protocol version `2` bound into the handshake; sessions identified by a mixer-issued locator instead of the address; separate session, key-epoch, and path layers; in-session key-epoch refresh; authenticated path migration with bounded challenge retransmission; liveness recovery; field diagnostics. Not wire-compatible with v0.2.1 |
+
+The continuity work was driven by field observation. Road runs with mobile
+stations showed sessions being re-established while the observed public
+address and port stayed the same: the dominant failure was same-path packet
+loss, not an address change. The resulting order is **liveness recovery first,
+path migration second, fresh establishment last**. See
+[Mobile Session Continuity](Mobile-Session-Continuity) and
+[Release and Compatibility](Release-and-Compatibility).
+
 ## Later architecture
 
 ### Later Process Architecture

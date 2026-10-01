@@ -49,7 +49,7 @@ incidental code structure.
 
 ## What native-ready means
 
-For v0.2.0, **native-ready** means the Python reference now has:
+In the current implementation, **native-ready** means the Python reference has:
 
 - explicit immutable ingress, snapshot, work-item, and output boundaries;
 - an explicit synchronous processor contract;

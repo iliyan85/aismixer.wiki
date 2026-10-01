@@ -25,8 +25,18 @@ The current suite covers:
 - processor-owned multipart TAG `s`, `c`, and `g` behavior;
 - global and target-scoped deduplication, limits, reset, and statistics;
 - authenticated ephemeral P-256 ECDHE transcripts, strict wire validation,
-  directional key derivation, pending confirmation, rekeying, and bounded
-  replay/pending/active/private-nonce lifecycle;
+  directional key derivation, pending confirmation, session locators and
+  identity registries, per-epoch replay ledgers and exhaustion, graceful close,
+  and bounded secure-state lifecycle;
+- in-session key-epoch refresh, server path migration with bounded challenge
+  retransmission, client path-migration proofs, client liveness recovery, and
+  their composition, including lifecycle races and adversarial migration
+  attempts;
+- end-to-end mobile-path continuity that drives the real `nmea_sproxy`
+  forwarding loop and the real `aismixer` secure listener together across a
+  simulated NAT/CGNAT address change;
+- UDPSEC field diagnostics (observed endpoint, path generation, migration log
+  lines);
 - source and target identities;
 - logical routing, immutable snapshots and generations, complete numeric
   target-plan compilation, and target-only production matching;
@@ -40,12 +50,46 @@ The current suite covers:
 - runtime-control service, six-method protocol, Unix transport, client, and
   one-shot/interactive `aismixerctl`;
 - endpoint ACLs and source binding;
-- `aismixer` and `nmea_sproxy` lifecycle scripts; and
-- proxy serial input, UDP/UDPSEC output, liveness, and service layout.
+- `aismixer` and `nmea_sproxy` lifecycle scripts, and the OpenWrt package
+  recipe and init scripts; and
+- proxy serial input, UDP/UDPSEC output, configuration deprecation notices,
+  station identity handling, and service layout.
 
-## Authenticated ECDHE validation baseline
+## UDPSEC mobile recovery validation
 
-The completed 2026-07-28 validation associated with main merge
+The UDPSECv2 continuity work in current `main` has its own acceptance suite
+next to the regular tests. A fault-injection lab replays field-derived
+scenarios — lost pings and pongs, short blackholes, transient local network
+errors, address changes, and long outages — against the station forwarding
+loop and the mixer listener code, with simulated time and a simulated network.
+The work was reviewed independently before it was closed.
+
+| Area | Status |
+| --- | --- |
+| Class A, same-tuple liveness recovery | Project-test validated and **field observed** on a real road run |
+| Class B, live address-change migration | Project-test validated, including end-to-end runs; **not yet field proven** |
+| Class C, fresh establishment after terminal loss | Project-test validated and field observed |
+
+Explicitly not verified, and not claimed:
+
+- behaviour on real sockets under real network load, and real CGNAT mapping
+  lifetimes;
+- liveness recovery on OpenWrt, which does not yet ship it;
+- the interaction of the input pause after a local send error with the real
+  256-line serial queue; with the default 5-second retry interval, a feed above
+  about 50 lines per second can overflow it during one pause; and
+- a real `SIGTERM` delivered through the full `main()` path.
+
+Specialists can find the scenario matrix, evidence classes, and dated
+provenance in the
+[recovery baseline](https://github.com/iliyan85/aismixer/blob/main/tests/udpsec_recovery/UDPSEC_V2_RECOVERY_BASELINE.md).
+Release-line interoperability is covered on
+[Release and Compatibility](Release-and-Compatibility).
+
+## Historical authenticated ECDHE validation baseline
+
+This dated record belongs to the v0.2.0-era handshake introduction. The
+completed 2026-07-28 validation associated with main merge
 [`0c8c01b1`](https://github.com/iliyan85/aismixer/commit/0c8c01b1bbbcc5783364744753fc3aca044a85c5)
 recorded:
 

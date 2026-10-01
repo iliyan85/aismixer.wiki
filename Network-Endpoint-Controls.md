@@ -18,7 +18,7 @@ udp_inputs:
 sec_inputs:
   - id: secure_stations
     listen_ip: "::"
-    listen_port: 19999
+    listen_port: 17779
     allow_from:
       - 2001:db8:42::/64
       - 203.0.113.44
@@ -59,57 +59,63 @@ Semantics:
 
 ## nmea_sproxy Local Ingress
 
-For the backward-compatible top-level UDP input form, `nmea_sproxy` supports
-top-level `allow_from`:
+A UDP input mapping supports `allow_from`:
 
 ```yaml
-listen_ip: "::"
-listen_port: 50000
-allow_from:
-  - 192.0.2.15
-  - 198.51.100.0/24
+input:
+  type: udp
+  listen_ip: "::"
+  listen_port: 50000
+  allow_from:
+    - 2001:db8:42::15
+    - 198.51.100.0/24
 ```
 
-The semantics match `aismixer` ingress ACLs: omitted means unrestricted, empty list denies all, entries must be literal IP addresses or CIDR networks, and malformed entries fail startup validation.
+The semantics match `aismixer` ingress ACLs: omitted means unrestricted, empty list denies all, entries must be literal IP addresses or CIDR networks, and malformed entries fail startup validation. Serial input has no `allow_from`.
 
-Top-level `allow_from` applies only to the backward-compatible top-level UDP
-input form. It is rejected when `input.type: serial` is configured.
+The older top-level form (`listen_ip`, `listen_port`, and `allow_from` without
+an `input:` mapping) is still accepted but prints a deprecation notice; an
+explicit `input:` mapping never borrows those top-level values.
 
 ## nmea_sproxy Egress Source Binding
-
-Legacy UDPSEC output uses top-level `source_ip`:
-
-```yaml
-remote_host: mixer.example.net
-remote_port: 19999
-source_ip: 192.0.2.20
-```
 
 Explicit output mappings use `output.source_ip` for either UDPSEC or plain UDP:
 
 ```yaml
 output:
-  type: udp
-  host: 192.168.10.20
-  port: 17777
-  source_ip: 192.168.10.15
+  type: udpsec
+  host: mixer.example.net
+  port: 17779
+  source_ip: 192.0.2.20
 ```
 
-The same source-binding semantics apply: omitted lets the OS choose, the value must be a literal IP address, the source port is automatic, and hostname resolution is constrained to the selected family.
+The same source-binding semantics apply: omitted lets the OS choose, the value must be a literal IP address, the source port is automatic, and hostname resolution is constrained to the selected family. Without `source_ip`, an IPv6 literal destination selects IPv6 and every other destination, including a hostname, resolves as IPv4. The destination is resolved once at startup and pinned for the process lifetime.
 
-In UDPSEC mode, `aismixer` identifies both pending and active sessions by the
-complete UDP peer socket address observed by the server, including source IP
-and source port. A changed source IP or source port therefore requires a new
-handshake.
+The deprecated top-level UDPSEC form (`remote_host`, `remote_port`, and
+`source_ip` without an `output:` mapping) is still accepted with a deprecation
+notice.
 
-Handshake replay has a different identity:
+## Addresses and UDPSEC sessions
 
-```text
-build_handshake_replay_key(client_auth_digest, client_signature)
-```
+The station's source address is not its UDPSEC identity. A pending handshake
+candidate is tied to the listener and the exact peer address until it is
+confirmed; an established session is identified by its mixer-issued session
+locator, and its address is only the current path. When a live session's
+packets arrive from a new address, the mixer migrates the session there only
+after an authenticated return-routability proof (see
+[Mobile Session Continuity](Mobile-Session-Continuity)). The v0.2.1 line and
+the `0.2.1-r4` packages instead tie active sessions to the exact address, so
+any address change there needs a new handshake.
 
-The peer network address is deliberately not part of that replay key.
+Handshake replay protection is keyed by the authenticated ClientHello digest
+and signature; the peer network address is deliberately not part of it.
+
+On a secure listener, `allow_from` is checked before any cryptographic work or
+state change, including migration. A mobile station whose new public address
+is outside `sec_inputs[].allow_from` can neither migrate there nor complete a
+new handshake from it.
+
 Allow-lists and source binding are network policy, not cryptographic identity.
 They complement UDPSEC authentication and operating-system firewall policy;
-they replace neither. See [UDPSEC Security and State](Security-Model) and
+they replace neither. See [Security Model](Security-Model) and
 [Operational Boundaries](Known-Limitations).

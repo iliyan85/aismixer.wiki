@@ -29,8 +29,9 @@ AssemblyKey = tuple[str, str, str, int]  # source_identity, sequential_id, chann
 ```
 
 - `source_identity` is the assembler method's name for the ingress correlation
-  identity. The runtime supplies `frame.assembler_key`; current UDP and
-  UDPSEC adapters build it from the observed peer IP and port.
+  identity. The runtime supplies `frame.assembler_key`: the plain UDP adapter
+  builds it from the observed peer IP and port, and the UDPSEC adapter uses the
+  authenticated session's assembly namespace.
 - `sequential_id` is the exact NMEA field string, including an empty string.
 - `channel` is the exact NMEA field string.
 - `declared_total` is the total-fragment field parsed as an integer.
@@ -41,7 +42,13 @@ not assembler identity.
 
 The assembler key is also distinct from routing `source_id`. Plain UDP routing
 may use an input ID, alias, or remote IP; UDPSEC routing uses the authenticated
-station ID. Multipart correlation currently remains peer-endpoint based.
+station ID. Plain UDP multipart correlation is therefore peer-endpoint based.
+UDPSEC correlation follows the session instead: fragments of one message still
+assemble together when they arrive across an in-session key refresh or an
+authenticated path migration. A fresh handshake by the same station from the
+same address keeps the namespace, so a routine reconnect does not split an
+in-flight message; a different authenticated station never joins another
+station's group.
 
 ## Defaults and Runtime Limits
 

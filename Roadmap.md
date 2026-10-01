@@ -23,12 +23,19 @@ The current Python service implements:
 - explicit process-local lifecycle semantics for deduplication, assembly,
   processor-owned multipart TAG context, and secure state;
 - independent C2S/S2C UDPSEC traffic keys with encrypted sequence-zero
-  pending-session confirmation;
-- hard-bounded UDPSEC handshake replay, pending-session, active-session, and
-  private per-session nonce state;
-- repository-managed conventional-Linux systemd and lifecycle-script support;
-- signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK packages with procd
-  integration for the `aismixer` and singleton `nmea_sproxy` services. See
+  pending-session confirmation, encrypted best-effort close, and no plaintext
+  session control;
+- hard-bounded UDPSEC handshake replay, pending-session, and active-session
+  state, with DATA nonces retained for each key epoch's lifetime;
+- in current `main`, not yet in a tagged release: UDPSECv2 session continuity
+  with session locators, in-session key-epoch refresh, authenticated path
+  migration, and liveness recovery (see [UDPSECv2](UDPSECv2) and
+  [Mobile Session Continuity](Mobile-Session-Continuity));
+- repository-managed conventional-Linux systemd and lifecycle-script support,
+  including named `nmea_sproxy@<name>` instances;
+- signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK packages (`0.2.1-r4`,
+  built from v0.2.1) with procd integration for `aismixer` and for
+  `nmea_sproxy` singleton and named relations. See
   [OpenWrt Deployment](OpenWrt-Deployment).
 
 Campaign C completed the current data-representation foundation:
@@ -98,11 +105,11 @@ uses its APK/procd layout and installs `/usr/bin/aismixerctl` as documented in
 
 Remaining direction includes:
 
-- Define explicit service ownership and socket-group access.
-- Verify Linux and Raspberry Pi operational behavior.
-- Strengthen operational guidance around keys, permissions, and control access.
-- Resource closer failures are not yet aggregated. A failing closer may mask
-  the primary runtime exception or prevent a later closer from running.
+- Define explicit service ownership and group access for the control socket.
+- Verify Linux and Raspberry Pi operational behavior for installer, service,
+  UDPSEC, and control-socket deployments.
+- Aggregate resource-closer failures. A failing closer may currently mask the
+  primary runtime exception or prevent a later closer from running.
 
 ## Later Process Architecture
 

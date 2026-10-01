@@ -70,9 +70,9 @@ aismixer service process
 `-- optional local control server
 ```
 
-Campaign F made those in-process boundaries bounded, explicitly owned, and
-observable so they can support later separation. It did not perform that
-separation.
+The Worker Readiness work made those in-process boundaries bounded, explicitly
+owned, and observable so they can support later separation. It did not perform
+that separation: worker readiness is implemented; worker processes are not.
 
 The current Roadmap direction, not an implemented or fixed final architecture,
 is:
@@ -87,7 +87,7 @@ Coordinator
 That future work would still need IPC, cross-process snapshot distribution and
 supervision, restart/recovery policy, metrics aggregation, and eventual native
 processor bindings. None of those process components or native artifacts
-exists in v0.2.0. See [Roadmap](Roadmap) and
+exists today. See [Roadmap](Roadmap) and
 [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
 ## Major components
@@ -114,7 +114,8 @@ exists in v0.2.0. See [Roadmap](Roadmap) and
 | `core/routing_control_protocol.py` | Implements the versioned JSON request/response methods and errors. |
 | `core/routing_control_unix.py` | Provides POSIX Unix-domain NDJSON framing and socket lifecycle. |
 | `forwarder.py` | Owns the immutable dense numeric registry for every UDP destination, the external-name mapping for named targets, socket creation, and UDP dispatch. |
-| `aismixer_secure.py` | Implements UDPSEC server-side transcript authentication, ephemeral ECDHE, directional key derivation, pending confirmation and promotion, authenticated decryption, bounded secure state, and secure ingress frames. |
+| `aismixer_secure.py` | Implements the UDPSECv2 server: transcript authentication, ephemeral ECDHE, directional key derivation, pending confirmation and promotion, session locators, in-session key-epoch refresh, authenticated path migration, per-epoch replay ledgers, bounded secure state, and secure ingress frames. |
+| `core/udpsec_protocol.py` | Defines UDPSEC wire values, packet codecs, and strict control-message validation shared by the server and `nmea_sproxy`. |
 
 ## UDPSEC establishment and state ownership
 
@@ -122,29 +123,36 @@ exists in v0.2.0. See [Roadmap](Roadmap) and
 `aismixer` is server-side:
 
 ```text
-signed ClientHello with fresh client ephemeral P-256 key
-    -> authenticate transcript and admit handshake replay identity
-    -> derive independent C2S and S2C keys
-    -> install pending session; preserve any active same-address session
-    -> decrypt and strictly validate C2S sequence-zero ping
-    -> admit its nonce and atomically promote pending to active
-    -> replace the old active same-address session, if any
-    -> return encrypted S2C sequence-zero pong
-    -> client authenticates pong and marks the session established
+signed ClientHello (protocol version 2) with a fresh ephemeral P-256 key
+    -> source policy, clock window, station authorization, signature check
+    -> admit the handshake replay identity
+    -> derive independent C2S and S2C keys and mint a session locator
+    -> install a pending session; any existing active session is untouched
+    -> decrypt and strictly validate the C2S sequence-zero ping
+    -> admit its nonce and promote pending to an active LogicalSession
+    -> return the encrypted S2C sequence-zero pong
+    -> client authenticates the pong and marks the session established
 ```
 
-A ServerHello creates pending state; it does not immediately replace active
-state. `SecureState` owns bounded handshake replay records, pending sessions,
-active sessions, and the private accepted-nonce state of each pending or active
-session. Pending and active sessions are both identified by the complete
-observed UDP peer socket address and own separate client-to-server and
-server-to-client AES-256-GCM contexts.
+`SecureState` owns bounded handshake replay records, pending sessions, and
+active sessions. A pending candidate is keyed by its listener and exact peer
+address. An established **LogicalSession** is keyed by its listener and its
+mixer-issued session locator, not by the address, and owns:
 
-Only fully validated secure NMEA data under an active session becomes an
-immutable `IngressFrame`. The frame then enters the same current ingress,
-processor, and ordered-egress boundary as any other accepted frame. See
-[Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for the exchange and
-[UDPSEC Security and State](Security-Model) for security scope.
+- a current **key epoch**: directional AES-256-GCM keys and that epoch's replay
+  ledger, replaced in place by an in-session key-epoch refresh; and
+- a **path state**: the active path that receives replies, plus at most one
+  migration candidate and one retired path, changed in place by an
+  authenticated path migration.
+
+Only fully validated secure NMEA from a live session becomes an immutable
+`IngressFrame`. Such frames use the session's assembly namespace as their
+assembler identity, so multipart reassembly follows the session across key
+refreshes and path changes. They also carry their admission time: the processor
+refuses, before assembly, a UDPSEC frame that waited more than 20 seconds
+between admission and processing. Otherwise the frame follows the same
+ingress, processor, and ordered-egress path as any other. See [UDPSECv2 Secure Transport](UDPSECv2) for
+the protocol and [Security Model](Security-Model) for its scope.
 
 ## Data plane
 
@@ -182,10 +190,12 @@ Plain UDP and UDPSEC do not use identical identities:
 | Concern | Plain UDP | UDPSEC |
 |---|---|---|
 | Routing `source_id` | Configured input ID, mapped alias, or remote IP, prefixed with `udp:` | Authenticated station ID, prefixed with `udpsec:` |
-| Runtime assembler identity | Observed peer IP and port | Observed peer IP and port |
+| Runtime assembler identity | Observed peer IP and port | The authenticated session's assembly namespace |
 | TAG `s` candidate | Configured input ID, alias map, ingress TAG, or remote IP according to policy | Listener alias or authenticated station ID according to policy |
 
-Changing a source port can therefore create a new assembler identity even when routing identity is unchanged.
+For plain UDP, a changed source port therefore creates a new assembler
+identity even when routing identity is unchanged. For UDPSEC, multipart
+correlation follows the session rather than its current address.
 
 ### 2. Admit and bind one work item
 
@@ -332,7 +342,9 @@ replay, transaction, or delivery guarantee.
 ### 7. Supervise the process-local runtime
 
 One supervisor owns every essential top-level task: the plain UDP producers,
-UDPSEC producers, ingress fan-in, processor stage, and egress stage. The first
+UDPSEC producers, ingress fan-in, processor stage, egress stage, the sparse
+runtime statistics heartbeat, and, when UDPSEC is configured, one secure-state
+maintenance task that expires idle UDPSEC state even without traffic. The first
 real failure propagates; unexpected normal return or internal cancellation
 becomes a role-named runtime failure. External cancellation is re-raised as
 `CancelledError`. In all cases, siblings are cancelled and awaited and their
@@ -340,8 +352,11 @@ outcomes are retrieved.
 
 Tasks are created from lazy, role-named specifications. Partial task-creation
 failure cleans already-created tasks and closes the rejected coroutine.
-UDPSEC closes its owned socket after bind failure, runtime failure, or
-cancellation.
+A recoverable per-peer `ConnectionResetError` or `ConnectionRefusedError` on a
+UDP or UDPSEC receive (typically an ICMP signal) is logged and ignored; any
+other socket error propagates to supervision. On normal shutdown each live
+UDPSEC session is sent one best-effort encrypted close, and UDPSEC closes its
+owned socket after bind failure, runtime failure, or cancellation.
 
 This is single-process asyncio task supervision. It is fail-fast: cancel
 siblings, await and retrieve their outcomes, then propagate the primary

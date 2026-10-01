@@ -18,8 +18,9 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 | Runtime observability | Implemented | Immutable pull-based queue, processor, egress-operation, input-traffic, and output-traffic snapshots; process-local and non-durable |
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
 | Assembly fragment/group limits | Python state-object options | Defaults and service wiring are `None`; not YAML settings |
-| Secure replay/pending/active/nonce limits | Implemented hard bounds | Separate code defaults; process-local and not YAML tuning keys |
-| Campaign F Worker Readiness | Implemented | Bounded queues/backpressure, processor-instance ownership and reset, admission-time snapshot handoff, runtime metrics, and operator statistics; no worker processes |
+| Secure replay, session, key-epoch, path, and nonce-ledger limits | Implemented hard bounds | Separate code defaults; process-local and not YAML tuning keys |
+| UDPSECv2 session continuity | Implemented in current `main`; not yet released | Session locator, key-epoch refresh, authenticated path migration, liveness recovery; not in v0.2.1 or the `0.2.1-r4` packages |
+| Worker Readiness | Implemented | Bounded queues/backpressure, processor-instance ownership and reset, admission-time snapshot handoff, runtime metrics, and operator statistics; no worker processes |
 | Coordinator/workers and IPC | Later direction | No coordinator or dedicated ingress/processor/egress worker processes, cross-process supervision, or IPC |
 | Native processor | Future possibility only | The Python-side processor contract exists; no native API, ABI, binding, or implementation exists |
 
@@ -58,15 +59,18 @@ All contract-relevant runtime state is in memory and process-local.
 - Deduplication entries are not durable or shared. The running service constructs `Deduplicator()` with `max_entries=None`, so that state has no capacity bound through the current service wiring.
 - Multipart assembly and processor-owned TAG context are not durable or shared. The running service constructs `AIVDMAssembler()` with `max_fragments_per_group=None` and `max_pending_groups=None`.
 - Those three optional limits are constructor arguments for Python reference objects, not operator-configurable YAML keys.
-- UDPSEC handshake replay records, pending sessions, active sessions, and each
-  session owner's private accepted-nonce records are hard-bounded, but remain
+- UDPSEC handshake replay records, pending and active sessions, key epochs,
+  per-epoch DATA nonce ledgers, and migration paths are hard-bounded, but remain
   process-local and non-durable.
-- Secure cleanup is traffic-driven; there is no background cleanup timer.
+- Secure cleanup runs on allowed traffic and in one periodic maintenance task;
+  no secure state survives a restart.
+- UDPSEC frames that wait more than 20 seconds between admission and
+  processing are refused before assembly.
 - Restart discards secure state, pending multipart groups, deduplication
   history, `SourceState` entries, processor-owned multipart TAG context,
   runtime routing changes, and runtime metric counters.
 
-See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits) and [UDPSEC Security and State](Security-Model).
+See [State, Lifecycle, and Limits](State-Lifecycle-and-Limits), [UDPSECv2 Secure Transport](UDPSECv2), and [Security Model](Security-Model).
 
 ## Routing and process architecture
 
@@ -135,10 +139,20 @@ its bound snapshot.
 - UDPSEC authenticates configured transport peers and protects accepted packets
   in transit; it does not prove the semantic or physical truth of AIS payloads
   and does not detect AIS spoofing or anomalies.
-- UDPSEC replay protection is bounded by the configured-in-code retention TTL and capacity, not indefinite history.
+- UDPSEC DATA replay protection lasts for each key epoch's usable lifetime and
+  is bounded by a fixed per-epoch capacity of 100,000 nonces; exhausting the
+  current epoch's ledger ends the session. Handshake replay records are kept
+  for 60 seconds.
 - UDP remains lossy even when UDPSEC is used; delivery, ordering, and
-  retransmission are not guaranteed.
-- A changed UDPSEC client source address or port requires a new handshake; session migration is not implemented.
+  retransmission are not guaranteed, and UDPSEC never buffers or replays NMEA.
+  Sentences sent into an outage can be lost even when the session survives.
+- A changed station address keeps a UDPSEC session only while the session is
+  alive at both ends and the mixer has verified the new path; otherwise a fresh
+  handshake follows. Live address-change migration is validated by project
+  tests but not yet proven in a real roaming field event.
+- The v0.2.1 line and the `0.2.1-r4` packages have no path migration or
+  liveness recovery, and their UDPSEC wire format does not interoperate with
+  current `main`.
 - Later compromise of a long-term identity key does not by itself reconstruct
   completed session keys after old ephemeral private keys and raw shared
   secrets are gone. This forward-secrecy scope does not protect a compromised
@@ -146,8 +160,8 @@ its bound snapshot.
   while an identity key is actively compromised.
 - UDPSEC does not conceal peer IP addresses, packet timing, packet lengths, or
   the cleartext station ID in ClientHello.
-- `NOSESSION` is an unauthenticated reconnect hint. It is not evidence of peer
-  identity or session state.
+- There is no unauthenticated session-control message. The former plaintext
+  `NOSESSION` notice was replaced in v0.2.1 by an encrypted, best-effort close.
 - Bounded state does not provide complete denial-of-service resistance.
 - UDPSEC has no certificate system, PKI revocation, or algorithm agility.
 
@@ -169,8 +183,7 @@ See [Native-Ready Reference Foundation](Native-Ready-Reference-Foundation).
 
 ## Future direction
 
-Campaign F Worker Readiness is implemented, but it remains entirely
-in-process. Future process architecture may add a coordinator, dedicated
+Worker Readiness is implemented, but it remains entirely in-process. Future process architecture may add a coordinator, dedicated
 ingress, processor, and egress workers, IPC, cross-process supervision,
 restart/recovery policy, and metrics aggregation. None exists today. A later
 native track may add a processor and bindings behind the current contract; no

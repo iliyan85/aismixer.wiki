@@ -1,400 +1,189 @@
-# UDPSEC Security and State
+# Security Model
 
-UDPSEC is AISMixer's authenticated encrypted UDP transport between a configured
-station and the mixer. It is an AISMixer project protocol, not an external
-standard.
+This page states what AISMixer protects, what it deliberately does not, and how
+its controls layer with the operator's own network and host security. The
+transport protocol is described in [UDPSECv2 Secure Transport](UDPSECv2). To
+report a vulnerability, follow the
+[security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md);
+do not use public issues or discussions.
 
-This page explains the implemented server-side security boundary and the
-process-local replay, pending-session, active-session, and private nonce state.
-The [behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md#11-secure-local-state)
-remains normative for exact observable semantics.
+UDPSEC statements below describe current `main`. The v0.2.1 line shares the
+same identity model and cryptography but not session continuity (see
+[Release and Compatibility](Release-and-Compatibility)).
 
-## Security Boundary
+## Trust boundaries at a glance
 
-UDPSEC provides mutual key-based authentication during the handshake and
-authenticated encryption for AIS data and ping/pong traffic. A station
-authenticates with its configured identity key, and the station verifies the
-configured `aismixer` server public key.
-
-The boundary is deliberately narrower than AIS truth validation:
-
-| Signal or surface | What it establishes | What it does not establish |
+| Hop or surface | Protection | What remains the operator's job |
 | --- | --- | --- |
-| UDPSEC station key | Possession of an authorized station private key | Vessel identity, radio origin, or physical accuracy of AIS data |
-| AES-GCM packet validation | Integrity and confidentiality for pending confirmation or active traffic | Semantic truth of the decrypted payload |
-| `sec_inputs[].allow_from` | Application-level source-address filtering before cryptographic work | Cryptographic identity |
-| Peer source IP and port | The socket address to which the current session is bound | A durable station identity or session-migration identity |
-| Routing `source_id` | `udpsec:<authenticated-station-id>` for accepted UDPSEC data | The emitted NMEA TAG `s` value |
-| Ingress or emitted TAG metadata | Metadata used by later processing | Authentication of the sender or AIS claims |
-
-Plain UDP has no equivalent confidentiality, station authentication, integrity,
-replay, or liveness guarantees. UDP aliases, listener IDs, source addresses, and
-TAG fields remain operational inputs rather than cryptographic identities.
-
-The station-side trust boundary also matters. `nmea_sproxy` forwards accepted
-local UDP or serial input under the proxy's station identity. UDPSEC authenticates
-that proxy relation; it does not separately authenticate the local receiver or
-each local UDP sender.
-
-## Implemented Cryptographic Profile
-
-Every handshake generates fresh ephemeral P-256 keypairs at both endpoints and
-derives an ephemeral ECDHE shared secret. Long-term P-256 identity private keys
-authenticate the exchange with ECDSA; they do not participate in shared-secret
-derivation. Existing identity-key files and the out-of-band trusted-public-key
-model remain the operator trust anchors.
-
-Client and server signatures cover canonical SHA-256 transcript digests whose
-fields are length-prefixed and role-separated. Ephemeral public keys must be
-canonical compressed P-256 points, and handshake signatures must be canonical
-low-S DER. The label `b"AISMIXER-UDPSEC-ECDHE"` provides cryptographic domain
-separation; it is not a negotiation field.
-
-HKDF-SHA256 uses the ephemeral shared secret and authenticated session
-transcript to derive two independent 32-byte keys:
-
-- C2S, owned by the client for encryption and by the server for decryption;
-- S2C, owned by the server for encryption and by the client for decryption.
-
-AES-256-GCM protects encrypted data and control messages with a random 12-byte
-nonce and `NMEA` as additional authenticated data. Pending and active session
-state retain separate C2S and S2C AES-GCM owners. Ephemeral private keys and the
-raw shared secret are not retained as pending or active session state after key
-derivation.
-
-The ClientHello timestamp is accepted when:
-
-```text
-abs(server_wall_time - transmitted_timestamp) <= 30 seconds
-```
-
-The boundary is inclusive. `NOSESSION` remains an unauthenticated reconnect
-hint; the proxy acts on it only when it comes from the configured remote address
-and port.
-
-For the current wire frames, confirmation-wait behavior, compatibility cutover,
-and coordinated deployment procedure, use
-[Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy).
-
-## Clock Ownership
-
-Wall and monotonic time have separate responsibilities:
-
-| Clock | Current uses |
-| --- | --- |
-| Wall clock | Handshake timestamp freshness, pong timestamps, and timestamped diagnostics |
-| Monotonic clock | Handshake replay TTL, pending creation and TTL, active creation and last activity, active TTL, data-nonce TTL, and local capacity order |
-
-One monotonic observation is used for all local-state decisions associated with
-an allowed received packet. The ingress network policy runs first. A denied
-packet performs no secure-state clock read, session cleanup, state mutation, or
-cryptographic work, and receives no `NOSESSION` response.
-
-For all process-local UDPSEC TTL state:
-
-> State is live while `age < ttl` and expires when `age >= ttl`.
-
-Wall-clock movement cannot expire, revive, or extend replay, pending, active, or
-nonce records.
-
-## State Ownership And Limits
-
-One `SecureState` object owns verified handshake replay records, pending
-sessions, active sessions, the accepted data nonces privately owned by every
-pending or active session, lifecycle ordering, and statistics. Production uses
-one module-wide owner shared by secure listeners in the process. Injected owners
-and clocks are test seams, not YAML settings.
-
-| State | Identity | TTL | Capacity | Refresh or duplicate effect |
-| --- | --- | ---: | ---: | --- |
-| Handshake replay record | Exactly `build_handshake_replay_key(client_auth_digest, client_signature)`; peer address excluded | 60 seconds | 100,000 process-wide | Duplicate rejection does not refresh |
-| Pending session | Exact complete peer socket address | 30 seconds from creation | 100,000 process-wide | Traffic does not refresh pending lifetime |
-| Active session | Exact complete peer socket address | 300 seconds since last valid activity | 100,000 process-wide | Fully validated active traffic refreshes activity; invalid or replayed traffic does not |
-| Accepted data nonce | Exact 12-byte nonce within one pending or active owner | 300 seconds from admission | 100,000 per pending or active session | Replay rejection does not refresh or touch an active session |
-
-Pending and active capacities are independent. There is no smaller process-wide
-nonce quota in addition to the per-owner limit; current and peak nonce
-statistics aggregate retained records across pending and active state.
-
-These are hard production defaults in the Python implementation. They are not
-the optional `None` capacities used by the deduplicator and multipart assembler,
-and they are not currently exposed through YAML.
-
-## Handshake Replay Lifecycle
-
-Replay identity is exactly:
-
-```python
-build_handshake_replay_key(client_auth_digest, client_signature)
-```
-
-`client_auth_digest` is the authenticated digest built from the parsed
-ClientHello, and `client_signature` is the exact verified identity signature.
-The peer network address is not part of this identity.
-
-Admission happens in this order:
-
-1. the packet passes the listener network policy;
-2. one monotonic time is observed and expired pending and active prefixes are
-   cleaned;
-3. wall-clock freshness is checked;
-4. the station ID is found in the authorized-key map;
-5. the long-term identity signature and ephemeral public point are validated;
-6. the replay key is admitted;
-7. the server creates its ephemeral key material, derives directional keys,
-   installs pending state, and sends ServerHello.
-
-If a server-side step fails after replay admission, the accepted replay record
-remains retained. A retry cannot erase the fact that the verified handshake was
-already consumed.
-
-Replay admission first removes the expired ordered front prefix. If capacity is
-still full, it evicts exactly the oldest live record before admitting the new
-one. A live duplicate is rejected without refreshing its expiry.
-
-This is bounded replay memory. A record is no longer remembered after its
-60-second TTL or a capacity eviction. Documentation must not describe it as
-indefinite replay history.
-
-## Pending Confirmation And Promotion
-
-An authenticated ClientHello and ServerHello exchange installs a pending
-session at the exact peer address. It does not establish an active session and
-does not replace or touch an existing active session at that address. A newer
-pending candidate at the same address replaces only the older pending entry.
-Pending failure, client timeout, expiry, replacement, or capacity eviction
-leaves the active entry intact.
-
-The state transition is:
-
-```text
-authenticated ClientHello
-    -> pending directional C2S/S2C owners
-    -> encrypted C2S sequence-zero ping
-    -> authenticated promotion
-    -> encrypted S2C sequence-zero pong
-    -> client-established session
-```
-
-The confirmation DATA packet must decrypt under the pending C2S owner and
-decode to a strict ping:
-
-- `type` is `"ping"`;
-- `seq` is the exact built-in integer `0`, not a Boolean;
-- `timestamp` is an integer, not a Boolean;
-- `source_id` equals the authenticated station ID.
-
-The server admits the confirmation nonce to the pending owner before promotion.
-Promotion removes the pending entry and, in one state-model transition,
-replaces any live active session at the address. The station identity, C2S and
-S2C AES-GCM owners, and pending nonce state transfer to the new active session;
-its creation and activity times begin at promotion. The server then encrypts
-the sequence-zero pong with the promoted S2C owner.
-
-Ordinary active pings require exact built-in integer sequences greater than
-zero. Active liveness uses encrypted ping/pong only; there is no unencrypted
-liveness datagram.
-
-## Active Session Lifecycle
-
-An active session retains the exact peer socket address, authenticated station
-ID, separate directional AES-GCM owners, monotonic creation and last-seen
-times, and its private nonce set.
-
-Active sessions are ordered from least to most recently active. Promotion and
-fully validated encrypted ping or NMEA activity place a session at the
-most-recent end. The 300-second TTL is an inactivity TTL, not a maximum
-lifetime. Malformed, mismatched, expired, replayed, or otherwise invalid
-traffic does not touch the session.
-
-### Cleanup And Capacity
-
-After network policy accepts any packet, including a handshake or unknown
-packet, the server removes the expired ordered prefixes of both pending and
-active stores before packet-specific handling. Expired state can remain
-physically stored until allowed traffic arrives, but an exactly expired
-directly addressed entry is never treated as live.
-
-Pending capacity evicts the oldest live pending entry. Active capacity, applied
-only during promotion at a new address, evicts the least-recently-active live
-active entry. Expired entries are removed before live capacity eviction, and
-equal timestamps follow deterministic installation or activity order.
-
-A same-address pending installation affects only pending state. A same-address
-promotion replaces the active state and discards the displaced active nonce
-owner. Other pending removal never evicts or alters that active session.
-
-### Retained-Object Identity
-
-Operations that receive a pending or active object first verify that the exact
-object is still retained at the expected address. A replaced,
-capacity-evicted, promoted, removed, or address-mismatched handle is rejected
-before mutation or nonce access.
-
-If the handle is current when the operation begins but has reached the exact TTL
-boundary, normal cleanup removes and accounts for it once.
-
-## Data-Nonce Lifecycle
-
-Nonce identity is scoped to one pending or active owner. Identical 12-byte
-values in different owners are independent.
-
-For ordinary active DATA, the `aismixer` secure listener:
-
-1. obtains the active address-bound session;
-2. parses the 12-byte nonce;
-3. rejects a retained replay before decryption;
-4. decrypts and decodes the JSON;
-5. verifies that `source_id` matches the authenticated station;
-6. validates the message type and required field;
-7. admits the nonce;
-8. touches the session;
-9. performs the ping or NMEA action.
-
-A pending confirmation follows the same admit-after-validation rule, but its
-nonce is admitted to the pending owner before promotion and then moves with that
-owner into active state. A failed decrypt, invalid JSON document, source
-mismatch, unsupported message type, missing required field, or invalid
-confirmation does not record a new nonce or touch an active session.
-
-Nonce admission removes the owner's expired ordered front prefix first. If that
-nonce set remains full, it evicts exactly the oldest live nonce before admitting
-the new one. A replay does not refresh nonce TTL.
-
-Replacing, expiring, or capacity-evicting an owner discards all nonces retained
-by it. Promotion is the exception: it transfers the pending set intact. Removed
-nonces are counted as owning-session discards, not also as nonce expiry or
-nonce-capacity eviction.
-
-Nonce replay protection is retention-bounded. A nonce can be admitted again
-after its 300-second record expires or after it is evicted for capacity, even if
-valid activity keeps an active session alive. This is not session-long or
-indefinite nonce memory.
-
-## Removal Reasons And Statistics
-
-Each removed record has one lifecycle reason. The secure state distinguishes:
-
-- handshake replay expiry and capacity eviction;
-- pending-session expiry, capacity eviction, live replacement, and promotion;
-- active-session expiry, capacity eviction, and live replacement;
-- data-nonce expiry, per-owner capacity eviction, and owning-session discard.
-
-`stats()` returns an immutable point-in-time `SecureStateStats` snapshot with:
-
-- accepted, rejected, replayed, expired, capacity-evicted, created, replaced,
-  promoted, touched, and owning-session-discarded lifecycle counters as
-  applicable;
-- current and peak handshake replay counts;
-- current and peak pending- and active-session counts;
-- current and peak aggregate retained data-nonce counts across both stores.
-
-A statistics read does not observe a clock, perform cleanup, or expose mutable
-state. An earlier snapshot does not change after later state activity.
-
-These component-local `SecureState` snapshots support inspection, regression
-testing, and future differential conformance. The `runtime.statistics*`
-methods expose separate stage, processor, egress, and traffic metrics rather
-than this detailed secure lifecycle object. Neither interface is a persistent
-or time-series exporter.
-
-## Cleanup, Restart, And Process Scope
-
-Cleanup is traffic-driven:
-
-- allowed traffic initiates pending- and active-session expiry cleanup;
-- verified handshake replay admission initiates replay-record cleanup;
-- nonce operations on a live pending or active owner initiate cleanup of that
-  owner's nonce set.
-
-There is no background secure-state cleanup timer. Logical expiry still uses the
-exact TTL boundary even when physical removal waits for later traffic.
-
-All secure state is:
-
-- in memory;
-- local to one Python process;
-- shared only within that process's module-wide owner;
-- not persisted;
-- not distributed or synchronized with another process;
-- lost when the `aismixer` service restarts.
-
-## Identity Used After Decryption
-
-The encrypted JSON `source_id` must match the station identity retained in the
-session. An accepted secure NMEA payload becomes an `IngressFrame` with the
-routing identity:
-
-```text
-udpsec:<authenticated-station-id>
-```
-
-`sec_inputs[].id` may supply an output TAG `s` alias, but it does not replace
-the authenticated routing identity. Routing `source_id`, the peer address, and
-TAG `s` are separate concepts.
-
-## Forward-Secrecy Scope
-
-Once a completed session's ephemeral private keys and raw shared secret are no
-longer retained, later compromise of a long-term identity key does not by itself
-reconstruct that session's directional keys. This qualified forward-secrecy
-property follows from fresh ephemeral ECDHE and is supported by engineering
-validation.
-
-It does not protect an endpoint whose process or memory is compromised, protect
-future sessions while an identity key is under an attacker's control, or recover
-confidentiality for session material already exposed from an endpoint. The
-implementation does not claim mathematical verification of the complete
-protocol.
-
-## Adjacent Security Boundaries
-
-### Unix Runtime-Control Socket
-
-The local runtime-control socket is opt-in. Routing operations and read-only
-runtime statistics share the same filesystem ownership, group, mode, and
-parent-directory authorization boundary. There is no application-level control
-token. Generation checks prevent stale routing updates; they do not
-authenticate users.
-
-### Key And Configuration Files
-
-Station private keys remain on their stations. The `aismixer` service stores
-authorized station public keys and its server private key. Operators must
-protect private keys and deployment configuration with restrictive ownership
-and permissions.
-The conventional-Linux systemd units do not yet define a dedicated `User=`,
-`Group=`, or `DynamicUser=` account. The current OpenWrt init scripts likewise
-do not select an alternate procd user; see
-[OpenWrt Deployment](OpenWrt-Deployment).
-
-## Current Non-Claims
-
-The implemented security model does not provide or claim:
-
-- semantic AIS truth, vessel identity validation, or spoof detection;
-- cryptographic identity from a UDP source address, alias, listener ID, or TAG;
-- guaranteed UDP delivery, ordering, retransmission, or transactional delivery;
-- session migration after a client source-address or source-port change;
-- complete denial-of-service resistance;
-- confidentiality for IP addresses, packet timing, packet lengths, or the
-  cleartext ClientHello station ID;
-- authentication of `NOSESSION` hints;
-- certificates, PKI revocation, or algorithm agility;
-- indefinite replay or nonce history;
-- durable or cross-process secure state;
-- background cleanup;
-- a YAML interface for secure-state capacities;
-- a persistent or push metrics exporter;
-- protection of a compromised endpoint or future sessions while an identity
-  key remains compromised;
-- application-level authentication for the Unix runtime-control socket.
-
-## Source Documentation
+| Station `nmea_sproxy` -> `aismixer` over UDPSEC | Mutual endpoint authentication, encryption, integrity, replay protection, authenticated liveness and path migration | Key custody, firewalling, availability |
+| Station -> `aismixer` over plain UDP | None cryptographic | Network isolation (LAN, VPN), `allow_from`, firewall |
+| Local receiver -> `nmea_sproxy` | None cryptographic; optional `allow_from` on UDP input | Physical and local network access to the station |
+| `aismixer` -> UDP destinations | None; egress is plain UDP | Network path to consumers |
+| Operator -> `aismixer` local control | Unix socket file ownership, group, and mode | Account and group management on the host |
+| AISMixer APK feed -> OpenWrt host | APK signatures under a trusted repository key | Installing the right key; never `--allow-untrusted` |
+
+## What UDPSEC protects
+
+- **Endpoint authentication in both directions.** The mixer accepts only
+  stations whose public keys it has authorized by name; the station accepts
+  only the one mixer key it trusts. Both prove possession of their long-term
+  P-256 keys by signing the handshake transcript.
+- **Confidentiality and integrity** of NMEA payloads and all in-session control
+  traffic (keepalives, close, key refresh, path migration) with AES-256-GCM
+  under per-direction keys.
+- **Replay resistance within implemented bounds.** Every admitted DATA nonce is
+  remembered for the life of its key epoch; handshakes have their own bounded
+  replay record.
+- **Authenticated liveness.** Only authenticated, matching answers count as
+  evidence that the peer is reachable.
+- **Authenticated path migration.** A new address must authenticate under the
+  session's current keys and prove return routability before it receives the
+  session's replies.
+- **No downgrade.** There is no plaintext reset, no plaintext `NOSESSION`, no
+  version or algorithm negotiation, and no automatic fallback to plain UDP.
+
+## What UDPSEC does not prove
+
+UDPSEC authenticates *endpoints* and protects *transport*. It does not
+establish:
+
+- the identity of any **vessel**, the accuracy of reported **positions**, or
+  the **physical radio origin** of a message;
+- the **absence of AIS spoofing** — a station faithfully forwards whatever its
+  receiver produced, including spoofed or erroneous reports;
+- **delivery or ordering** — UDP stays lossy, and UDPSEC never buffers,
+  retransmits, or replays NMEA;
+- that an **endpoint is uncompromised** — anyone holding a station's private
+  key is that station;
+- **complete denial-of-service resistance** — bounded state limits memory, but
+  does not stop floods;
+- **confidentiality of metadata** — peer IP addresses, packet timing, and
+  packet sizes are visible on the network; and
+- confidentiality of the **station identifier**, which travels in cleartext in
+  the ClientHello.
+
+There is no PKI, certificate, enrollment, or revocation protocol and no
+algorithm agility. AIS spoof and anomaly detection is a research direction on
+the [Roadmap](Roadmap), not a current feature.
+
+## Identity is not an address
+
+| Value | What it is | What it is not |
+| --- | --- | --- |
+| UDPSEC station identity | The authenticated `station_id` whose key verified; routing source `udpsec:<station_id>` | — |
+| Source IP address and port | For UDPSEC, only the session's current path; for plain UDP, an operational label (`udp:<remote-ip>`) | Cryptographic identity |
+| Plain UDP input `id` or alias | Operator labels for routing (`udp:<id>`, `udp:<alias>`) | Authentication |
+| `sec_inputs[].id` | A listener label that may supply TAG `s` | A replacement for the authenticated station |
+| Emitted TAG `s` | Output metadata | Routing identity or proof of origin |
+
+A UDPSEC session is identified by its mixer-issued session locator, never by
+its address. A new address gains nothing without authentication and the
+mixer's return-routability proof.
+
+UDPSEC authenticates the **proxy relation**, not the receiver behind it.
+Everything a station accepts from its local UDP listener or serial device is
+forwarded under that station's identity. Bind local UDP inputs narrowly (for
+example to `127.0.0.1` or a dedicated interface), use `allow_from`, and protect
+physical access to serial receivers.
+
+## Keys and manual trust
+
+| Key | Location (conventional / OpenWrt) | Rule |
+| --- | --- | --- |
+| Mixer private key | `/etc/aismixer/keys/aismixer_private.pem` | Never leaves the mixer |
+| Mixer public key | `/etc/aismixer/keys/aismixer_public.pem` | Copied to each station as its `remote_public_key` |
+| Station private key | `/etc/nmea_sproxy/keys/station_private.pem` | Never leaves the station; never copy it to the mixer |
+| Station public value | Printed by the key tool | Added to the mixer's `authorized_keys.yaml` under the station's name |
+
+- Neither the repository installers nor the OpenWrt packages ship a private
+  key. Identities are generated locally; repository example keys are not
+  deployment trust material.
+- Private keys are written with mode `0600` and public keys with `0644`; the
+  installers and OpenWrt init scripts create the key directories with `0700`.
+- Trust is always explicit and manual. Move public keys through a channel you
+  already trust, such as an authenticated SSH session, and verify you copied
+  the intended key.
+- **Revoking a station:** remove its entry from `authorized_keys.yaml` and
+  restart `aismixer`. Restart discards all sessions, and the removed station
+  can no longer complete a handshake.
+- **Replacing the mixer key** requires installing the new public key on every
+  station of that mixer.
+- **Replacing a station key** changes the station's identity and requires new
+  authorization.
+- Identity tooling fails closed on partial, malformed, or mismatched key pairs
+  instead of silently generating replacements.
+
+The shipped systemd units and OpenWrt init scripts run the services as root.
+Operators who want privilege separation must create a dedicated account and
+adjust the unit themselves; that account then needs read access to its private
+key and, for serial input, to the device.
+
+## Forward secrecy
+
+Every session handshake and every key-epoch refresh uses fresh ephemeral P-256
+ECDHE keys. Once those ephemeral private keys and shared secrets are gone, a
+later compromise of a long-term identity key does not by itself reveal the
+traffic keys of completed sessions.
+
+This does not protect an endpoint that is compromised while secrets are in
+memory, and a currently compromised identity key allows impersonation in future
+handshakes. It is an implemented property supported by engineering validation,
+not by formal cryptographic verification.
+
+## Network policy layering
+
+- `allow_from` is available on `aismixer` `udp_inputs` and `sec_inputs` and on
+  `nmea_sproxy` UDP input. It accepts literal IP addresses and CIDR networks;
+  omitted means unrestricted and `[]` denies everything.
+- On a secure listener, `allow_from` is checked before any cryptographic work
+  or state change. Denied packets get no response.
+- `allow_from` is application-level: packets still reach the process. Keep a
+  host or network firewall in front of every listener.
+- For **mobile stations**, `allow_from` on `sec_inputs` also limits where a
+  session can migrate or re-establish. An address outside the list can neither
+  prove a migration nor complete a handshake, so allow the carrier ranges
+  stations may appear from, or rely on the firewall and UDPSEC authentication
+  instead.
+- Outbound `source_ip` binds a source address; it does not select an
+  interface or routing table.
+- Plain UDP belongs only inside a trusted boundary and is never a UDPSEC
+  fallback.
+
+See [Network Endpoint Controls](Network-Endpoint-Controls) for exact syntax.
+
+## Local control socket
+
+- The control socket is opt-in on Debian-family installations and enabled in
+  the packaged OpenWrt configuration.
+- Authorization is the socket file's owner, group, and mode (default `"0660"`,
+  root-owned) together with its parent directory. There is no application
+  token, and no remote or network control transport exists.
+- The socket is created under a restrictive umask so it is never briefly more
+  permissive than configured, and a live socket is never displaced at startup.
+- `expected_generation` protects against stale routing writes; it is not
+  authentication.
+
+See [Runtime Routing Control](Runtime-Routing-Control).
+
+## Logs and configuration
+
+Diagnostic lines never contain keys, nonces, signatures, or challenge tokens.
+Logs and configuration files still reveal deployment topology, station names,
+and addresses; redact them before sharing, as the security policy asks.
+
+## Secure state
+
+All UDPSEC session, epoch, path, and replay state is in memory, bounded, local
+to one process, and lost on restart. The bounds are listed in
+[UDPSECv2: bounded mixer state](UDPSECv2#bounded-mixer-state), and the
+comparative ownership model is in
+[State, Lifecycle, and Limits](State-Lifecycle-and-Limits).
+
+## Further reading
 
 - [Security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md)
-- [Behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
-- [`nmea_sproxy` operator guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)
-- [Current UDPSEC server implementation](https://github.com/iliyan85/aismixer/blob/main/aismixer_secure.py)
-- [Current station-side proxy implementation](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/nmea_sproxy.py)
-- [Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy)
+- [UDPSECv2 Secure Transport](UDPSECv2)
+- [Mobile Session Continuity](Mobile-Session-Continuity)
+- [Network Endpoint Controls](Network-Endpoint-Controls)
+- [Operational Boundaries](Known-Limitations)
+- [Behavioural contract, section 11](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md#11-secure-local-state)

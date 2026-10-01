@@ -23,14 +23,21 @@ equivalent trusted boundary; it does not inherit UDPSEC protection.
 - plain UDP over IPv6;
 - authenticated UDPSEC station input.
 
-Direct processing accepts both `!AIVDM` and `!AIVDO` sentences from UDP and UDPSEC listeners.
+Direct processing accepts `VDM` and `VDO` sentences such as `!AIVDM` and
+`!AIVDO` from UDP and UDPSEC listeners, for the AIS talkers `AI`, `AB`, `AD`,
+`AN`, `AR`, `AS`, `AT`, `AX`, and `BS`.
 
 Each configured UDP or UDPSEC listener can have an input-level `allow_from` ACL. See [Network Endpoint Controls](Network-Endpoint-Controls).
+
+Each receive reads one complete datagram; ordinary IPv4 and IPv6 datagrams are
+not truncated at the application boundary. A recoverable per-peer
+`ConnectionResetError` or `ConnectionRefusedError` on receive (typically a
+delayed ICMP signal) is logged and ignored, and the listener keeps running.
 
 Built-in UDP and UDPSEC inputs enqueue immutable `IngressFrame` objects. The
 UDPSEC path first authenticates the ephemeral ECDHE exchange, confirms and
 promotes pending state, then authenticates and decrypts secure DATA. Only a
-validated active-session NMEA message reaches frame construction. The two
+validated NMEA message from a live session reaches frame construction. The two
 producers preserve their established text behavior explicitly rather than
 guessing text provenance from payload bytes. See
 [Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
@@ -74,7 +81,7 @@ and re-encoding; it is not a zero-copy path.
 sec_inputs:
   - id: secure_listener_alias
     listen_ip: "::"
-    listen_port: 19999
+    listen_port: 17779
     allow_from:
       - 2001:db8:42::/64
       - 203.0.113.44
@@ -88,10 +95,14 @@ udpsec:<authenticated-station-id>
 
 `sec_inputs[].id` is listener or TAG-alias metadata. It does not replace the authenticated routing identity.
 
-The secure ingress endpoint uses the authenticated station identity and exact
-peer socket address retained by the active session. Long-term station and
-`aismixer` P-256 identity keys authenticate fresh ephemeral keys; independent
-C2S and S2C keys protect DATA and encrypted control traffic.
+An established UDPSEC session is identified by its mixer-issued session
+locator, not by the station's address; the address is only the session's
+current path, which can move through authenticated path migration. Long-term
+station and `aismixer` P-256 identity keys authenticate fresh ephemeral keys;
+independent C2S and S2C keys protect DATA and encrypted control traffic. UDPSEC
+frames use the session's assembly namespace as their multipart assembler
+identity, so reassembly follows the session rather than the address. See
+[UDPSECv2 Secure Transport](UDPSECv2).
 
 Accepted UDPSEC NMEA text is not stripped. The producer converts it with
 built-in `str.encode(..., errors="surrogatepass")`, records the explicit
@@ -147,4 +158,4 @@ normalizing them, and reuses the same bytes object for every selected
 destination. Named `send_to()` and broadcast `send()` remain compatibility
 APIs, not the production orchestration path.
 
-See [Architecture Overview](Architecture), [UDPSEC Security and State](Security-Model), and [Operational Boundaries](Known-Limitations) for identity, state, and adapter limits.
+See [Architecture Overview](Architecture), [Security Model](Security-Model), and [Operational Boundaries](Known-Limitations) for identity, state, and adapter limits.

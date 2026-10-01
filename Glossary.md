@@ -42,21 +42,33 @@
 | target-scoped deduplication | Routing-mode deduplication where each process-local numeric `EgressTargetId` has its own duplicate scope; external target names are compiled before processing. |
 | `aismixerctl` | Installed and repository-available one-shot CLI and interactive shell for the optional Unix-domain control socket. |
 | `AssemblyKey` | Multipart identity tuple: assembler identity, sequential ID, channel, and declared total. The fragment ordinal and TAG `g` are not fields. |
-| assembler identity | Runtime multipart source identity. Current UDP and UDPSEC adapters use the observed peer IP and port; this is separate from routing `source_id`. |
+| assembler identity | Runtime multipart source identity. Plain UDP uses the observed peer IP and port; UDPSEC uses the authenticated session's assembly namespace, so reassembly follows the session across key refreshes and path changes. It is separate from routing `source_id`. |
 | authoritative owner | The single component whose state determines whether an item exists and how its lifecycle changes. Auxiliary indexes are not second state models. |
 | lifecycle outcome | A classified state transition or processing result, such as completion, conflict, expiry, capacity eviction, replacement, or reset. |
-| monotonic time | Local duration clock used for deduplication, assembly, replay, session, and nonce lifecycle. It is unaffected by wall-clock adjustments. |
+| monotonic time | Local duration clock used for deduplication, assembly, handshake replay, session, key-epoch, and path lifetimes. It is unaffected by wall-clock adjustments. |
 | wall time | Calendar/protocol time used where an externally meaningful timestamp is required, such as UDPSEC handshake freshness or pong output. |
 | immutable statistics snapshot | Frozen point-in-time counters and sizes whose read performs no cleanup or clock observation. |
 | runtime statistics | Fresh immutable queue, processor, egress-operation, input-traffic, output-traffic, or aggregate observations. They are process-local, in-memory, pull-based, and non-durable. |
 | Worker Readiness | Campaign F's bounded, explicitly owned, observable in-process boundaries. It prepares for later process separation but does not mean worker processes exist. |
 | process-local | Owned by one running process; not automatically shared, persisted, or restored after restart. |
 | UDPSEC replay record | Bounded process-local record keyed exactly by `build_handshake_replay_key(client_auth_digest, client_signature)` after ClientHello authentication. The peer address is not part of this identity. |
-| secure session | Address-bound UDPSEC state containing authenticated station identity, separate C2S and S2C AES-GCM owners, and a private nonce set. It is either pending or active. |
-| pending session | Candidate UDPSEC state installed when the server accepts ClientHello and produces ServerHello. It has a fixed creation-based lifetime and does not replace a same-address active session; strict sequence-zero confirmation is required for promotion. |
-| active session | Confirmed UDPSEC state created by promotion. It replaces the same-address active entry as one transition and is refreshed only by fully validated encrypted active traffic. |
+| secure session | UDPSEC state for one authenticated station: either a pending candidate or an active `LogicalSession`. |
+| pending session | Candidate UDPSEC state installed when the server accepts a ClientHello and sends ServerHello. It is keyed by listener and exact peer address, lives at most 30 seconds from creation, and never disturbs an existing active session; strict sequence-zero confirmation promotes it. |
+| active session | A confirmed `LogicalSession`, identified by listener and session locator rather than by address. Fully validated encrypted NMEA or ping traffic keeps it alive; it expires after 300 seconds without such traffic. |
 | sequence-zero confirmation | Encrypted C2S ping with exact integer sequence `0` that admits its nonce and promotes pending state; the server answers with an encrypted S2C sequence-zero pong. |
-| data nonce | Exact 12-byte AES-GCM nonce whose replay identity is scoped to one pending or active session. Each owner has a bounded private nonce set, and promotion transfers the pending set into active state. |
+| data nonce | Exact 12-byte AES-GCM nonce. Its replay identity is scoped to one key epoch's ledger, where it is retained for the epoch's whole usable lifetime with no TTL. |
+| UDPSECv2 | The current UDPSEC version (protocol version `2`), with session locators, key-epoch refresh, authenticated path migration, and liveness recovery. It does not interoperate with earlier builds. |
+| `LogicalSession` | The mixer's representation of one established station session: authenticated station, session locator, current key epoch, and path state. Only a fresh establishment creates a new one. |
+| session locator | Opaque 16-byte value minted by the mixer in ServerHello and carried in every DATA packet to select the session. It is bound into each packet's authentication but is a lookup hint, not a credential. |
+| key epoch | One generation of directional AES-256-GCM traffic keys with its own replay ledger (`CryptoEpoch` in the contract). |
+| key-epoch refresh | Optional, station-initiated signed ECDHE exchange inside the encrypted channel that replaces the key epoch without creating a new session or changing the path. Enabled by `session_refresh_interval` above zero. |
+| path state | A session's active path (the address replies go to), at most one candidate path, at most one retired path, and a path generation counter. |
+| path migration | Mixer-driven move of a live session's active path to a new station address after return-routability proof (`PATH_CHALLENGE`, `PATH_RESPONSE`, `PATH_ACK`). |
+| return routability | Proof that a new address can receive: the mixer's challenge sent there must be answered, under the current key epoch, by a response arriving from that same address. |
+| liveness recovery | Station behaviour that retransmits an unanswered keepalive ping (same sequence, fresh encryption) and ends the session only after `peer_timeout` without authenticated evidence. |
+| liveness evidence | An authenticated message that proves the mixer is reachable: a matching pong, the first verified reply or commit of a key-epoch refresh, or a matched `PATH_ACK`. |
+| Class A / B / C | Mobile disruption classes: A, loss on the same public address and port (liveness recovery); B, address change during a live session (path migration); C, terminal outage (fresh establishment). |
+| graceful close | Best-effort encrypted `close` message sent on normal shutdown; it replaced the old plaintext `NOSESSION` notice. |
 
 Emitted TAG `s` and internal `source_id` are separate concepts. TAG `s` is output metadata. `source_id` is internal routing identity.
 

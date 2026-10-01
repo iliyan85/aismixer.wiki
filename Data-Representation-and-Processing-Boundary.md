@@ -190,15 +190,19 @@ must be a string. Secure text is not stripped. It is converted with built-in
 `str.encode(..., errors="surrogatepass")` semantics and stored in an
 `IngressFrame`.
 
-If the NMEA payload is not a string, no frame is enqueued. The already
-established secure ordering remains unchanged: nonce acceptance and session
-activity processing occur before frame construction rejects that value. The
-packet does not terminate the listener, and later valid packets continue
-normally.
+A missing or non-string NMEA payload is rejected during message validation,
+before nonce admission: it retains no nonce, does not touch the session, and
+produces no frame. The packet does not terminate the listener, and later valid
+packets continue normally.
 
-Cryptographic packet, replay, session, nonce, and trust details belong on
-[Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) and
-[UDPSEC Security and State](Security-Model).
+A UDPSEC frame's assembler identity is its session's assembly namespace rather
+than the peer address, so multipart reassembly follows the session across key
+refreshes and path changes. The frame also records its admission time, and the
+processor refuses, before assembly, a UDPSEC frame that waited more than 20
+seconds between admission and processing.
+
+Cryptographic packet, replay, session, and trust details belong on
+[UDPSECv2 Secure Transport](UDPSECv2) and [Security Model](Security-Model).
 
 ## Compatibility adapter
 
@@ -484,8 +488,9 @@ durable acknowledgement, retry, rollback, replay, or recovery.
 ## Process-local runtime supervision
 
 One supervisor owns every essential top-level task: plain UDP producers,
-UDPSEC producers, ingress fan-in, the processor stage, and the egress stage.
-Tasks are created from lazy, role-named specifications. The first real failure
+UDPSEC producers, ingress fan-in, the processor stage, the egress stage, the
+sparse statistics heartbeat, and, when UDPSEC is configured, the secure-state
+maintenance task. Tasks are created from lazy, role-named specifications. The first real failure
 is propagated. Unexpected normal return and unexpected internal cancellation
 become role-named runtime failures; external cancellation is re-raised as
 `CancelledError`.

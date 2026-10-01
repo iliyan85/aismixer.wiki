@@ -14,13 +14,13 @@ The examples in the main repository are inactive until copied or adapted by an o
 | Key | Purpose |
 |---|---|
 | `station_id` | Preferred emitted TAG `s` label when non-empty. Separate from routing `source_id`. |
-| `debug` | Enables debug printing. |
+| `debug` | Enables traffic-proportional debug printing; the shipped default is `false`. The sparse `Runtime:` status line is printed regardless. |
 | `udp_inputs` | Direct plain UDP listeners. |
 | `sec_inputs` | Direct UDPSEC listeners. |
 | `forwarders` | UDP output destinations. |
 | `udp_alias_map_file` | Optional UDP remote-IP to alias map. |
 | `g_preserve_ingress_gid` | Preserve valid ingress TAG `g` group ID when possible. |
-| `g_id_digits` | Digit count for generated numeric TAG `g` IDs. |
+| `g_id_digits` | Digit count for generated numeric TAG `g` IDs; a plain integer from 1 to 32. |
 | `g_always_tag_single` | Emit TAG `g` on single-sentence output when true. |
 | `c_preserve_ingress_c` | Controls ingress TAG `c` preservation; single-sentence and multipart semantics differ. |
 | `routing` | Optional static routing table. |
@@ -30,9 +30,10 @@ The examples in the main repository are inactive until copied or adapted by an o
 
 The Python reference state objects support constructor arguments named `max_entries`, `max_fragments_per_group`, and `max_pending_groups`. The current service constructs those objects with their `None` defaults and exposes no YAML keys for them.
 
-UDPSEC handshake-replay, pending-session, active-session, and private
-per-session nonce capacities are hard production defaults in `SecureState`;
-they are also not operator YAML tuning keys.
+UDPSEC handshake-replay, pending-session, active-session, per-epoch nonce
+ledger, key-epoch, and migration-path bounds are hard production defaults (see
+[UDPSECv2: bounded mixer state](UDPSECv2#bounded-mixer-state)); they are also
+not operator YAML tuning keys.
 
 The deployed `aismixer` runtime likewise uses code-level queue defaults rather
 than YAML settings: 1024 items for each private ingress queue, 1024 items for
@@ -73,7 +74,7 @@ Omitted `allow_from` means no application ACL. `allow_from: []` denies all packe
 sec_inputs:
   - id: secure_listener_alias
     listen_ip: "::"
-    listen_port: 19999
+    listen_port: 17779
     allow_from:
       - 2001:db8:42::/64
 ```
@@ -81,9 +82,16 @@ sec_inputs:
 UDPSEC routing identity comes from the authenticated station ID, not from `sec_inputs[].id`.
 
 `sec_inputs` configures the listener and its network policy. It does not select
-a handshake variant or cryptographic algorithm. The current secure listener
-uses authenticated ephemeral P-256 ECDHE, directional C2S/S2C keys, and
-sequence-zero pending-session confirmation.
+a protocol version, handshake variant, or cryptographic algorithm, and no
+mixer setting enables or tunes key-epoch refresh, path migration, or their
+bounds; refresh is requested by stations through `session_refresh_interval`.
+The current listener implements [UDPSECv2](UDPSECv2).
+
+Configuring `sec_inputs` also makes the mixer prepare its UDPSEC server
+identity at startup: an absent key pair is generated, a valid pair is kept,
+and partial or mismatched material stops startup. On a mobile deployment,
+remember that `allow_from` also limits where a session can migrate or
+re-establish (see [Security Model](Security-Model#network-policy-layering)).
 
 ## Forwarders
 
@@ -157,7 +165,12 @@ control:
     max_request_bytes: 1048576
 ```
 
-Unknown fields are rejected. `socket_path` is required when enabled. `socket_mode` accepts octal integer or string forms such as `0o660`, `"660"`, or `"0660"`. `max_request_bytes` must be a positive integer.
+Unknown fields are rejected. `socket_path` is required when enabled.
+`socket_mode` must be a quoted, canonical four-character octal string from
+`"0000"` to `"0777"`, such as `"0660"`; unquoted numbers and other spellings are
+rejected because YAML would lose the intended radix. When omitted it defaults
+to `"0660"`. `max_request_bytes` must be a positive integer and defaults to
+1,048,576.
 
 See [Runtime Routing Control](Runtime-Routing-Control).
 
@@ -202,16 +215,18 @@ compressed P-256 point; malformed or non-canonical values fail startup.
 
 Long-term identity keys authenticate the exchange and do not participate in
 ECDHE shared-secret derivation. Valid existing PEM files, canonical compressed
-station public-key values, and trust configuration remain usable across the
-current handshake cutover.
+station public-key values, and trust configuration remain usable when both
+endpoints move to a newer release line; only the wire protocol changes.
 
 ## UDPSEC Endpoint Compatibility
 
-Deploy the v0.2.0 `aismixer` secure listener and `nmea_sproxy` together. The
-authenticated ECDHE wire handshake used by both endpoints is intentionally
-incompatible with v0.1.0, and there is no compatibility mode, negotiation
-switch, or automatic downgrade. Ordinary listener, proxy, identity-key, and
-trusted-key settings remain as documented; there is no new protocol-selection
-setting.
+Run the `aismixer` secure listener and its `nmea_sproxy` stations from the same
+release line. Current `main` implements UDPSECv2 with session continuity and
+does not interoperate with v0.2.1 or the OpenWrt `0.2.1-r4` packages; v0.2.0
+and later releases do not interoperate with v0.1.0. There is no compatibility
+mode, negotiation switch, or automatic downgrade, and no protocol-selection
+setting. Listener, proxy, identity-key, and trusted-key settings carry over
+unchanged between these lines. See
+[Release and Compatibility](Release-and-Compatibility).
 
 See also the retained [Configuration Reference](Configuration-Reference) URL and [Operational Boundaries](Known-Limitations).

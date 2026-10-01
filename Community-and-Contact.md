@@ -64,7 +64,8 @@ Public profiles:
 
 ChatGPT has supported architectural reasoning, planning, documentation, and
 review. OpenAI Codex has supported repository analysis, implementation,
-testing, and validation.
+testing, and validation. Anthropic Claude Code has supported repository review,
+implementation handoff, cross-checking, testing, and validation.
 
-Both tools are used under the founder’s direction. Project decisions and
+These tools are used under the founder’s direction. Project decisions and
 final responsibility remain human.

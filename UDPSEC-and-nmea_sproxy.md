@@ -5,11 +5,14 @@ inbound links.
 
 Use the current canonical pages:
 
-- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for station-side
-  configuration, relation boundaries, keys, recovery, and deployment;
-- [UDPSEC Security and State](Security-Model) for cryptography, trust boundaries,
-  clocks, replay/session/nonce lifecycles, hard capacities, cleanup, and
-  statistics;
+- [UDPSECv2 Secure Transport](UDPSECv2) for the protocol: identity,
+  establishment, session model, key-epoch refresh, replay protection, and
+  bounded state;
+- [Mobile Session Continuity](Mobile-Session-Continuity) for liveness
+  recovery, authenticated path migration, and fresh establishment;
+- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for the station-side
+  proxy: relations, inputs, outputs, keys, and service models;
+- [Security Model](Security-Model) for trust boundaries and key handling;
 - [Network Endpoint Controls](Network-Endpoint-Controls) for `allow_from`,
   `source_ip`, and `output.source_ip`.
 

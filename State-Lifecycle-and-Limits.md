@@ -17,9 +17,11 @@ owners fit together in the running Python service.
 | Multipart fragment declarations | `AIVDMAssembler` admission policy | Declared total on the incoming sentence | None before admission | Not applicable | Optional `max_fragments_per_group`; current service wiring uses `None` | Not applicable | Rejected as `LIMIT_EXCEEDED` before group state is touched | No |
 | Multipart TAG `s`, `c`, and `g` context | `PythonDataPlaneProcessor` | Exact assembler `AssemblyKey` | No independent clock | Follows the owning assembler generation | No independent capacity; current assembler group capacity is unbounded | Metadata on an exact duplicate may refine context without refreshing assembly TTL | Assembler-reported conflict, expiry, or capacity removal; completion; reset keys if reset is invoked | No |
 | Handshake replay records | Module-wide `SecureState` | Exactly `build_handshake_replay_key(client_auth_digest, client_signature)`; peer address is excluded | Local monotonic clock | 60 seconds | 100,000 records | No | Expiry, capacity eviction | No |
-| Pending secure sessions | Module-wide `SecureState` | Exact complete peer socket address | Local monotonic clock | 30 seconds from creation | 100,000 pending sessions | No; pending traffic does not refresh lifetime | Expiry, oldest-live capacity eviction, same-address pending replacement, promotion | No |
-| Active secure sessions | Module-wide `SecureState` | Exact complete peer socket address | Local monotonic clock | 300 seconds since last valid activity | 100,000 active sessions | Invalid or replayed traffic: no; fully validated encrypted ping or NMEA activity: yes | Expiry, least-recently-active capacity eviction, same-address replacement at promotion | No |
-| Data nonces | Private per-owner set through `SecureState` | Exact 12-byte nonce within one pending or active session | Local monotonic clock | 300 seconds from admission | 100,000 per pending or active session | No | Expiry, per-owner capacity eviction, owning-session discard; pending set transfers on promotion | No |
+| Pending secure sessions | Module-wide `SecureState` | Listener plus exact peer address | Local monotonic clock | 30 seconds from creation | 100,000 pending sessions | No; pending traffic does not refresh lifetime | Expiry, oldest-live capacity eviction, same-relation pending replacement, promotion, nonce exhaustion | No |
+| Active secure sessions (`LogicalSession`) | Module-wide `SecureState` | Listener plus mixer-issued session locator | Local monotonic clock | 300 seconds since last valid activity | 100,000 active sessions | Invalid or replayed traffic: no; fully validated encrypted ping or NMEA activity: yes | Expiry, least-recently-active capacity eviction, replacement at promotion, graceful close, current-epoch nonce exhaustion | No |
+| Key epochs | The owning `LogicalSession` | Epoch generation within the session | Local monotonic clock | Current epoch: session lifetime; pending refresh epoch: 30 seconds; retiring epoch: 5-second overlap | At most three per session (retiring, current, pending) | Not applicable | Refresh commit, refresh abandonment, overlap end, session removal | No |
+| DATA nonce ledgers | The owning key epoch | Exact 12-byte nonce within one epoch | None | None; retained while the epoch is usable | 100,000 per epoch | Duplicates are rejected; nothing to refresh | Discarded with the epoch; current-epoch exhaustion ends the session | No |
+| Path state | The owning `LogicalSession` | Active path, at most one candidate path, at most one retired path | Local monotonic clock | Candidate: fixed 10 seconds; retired path: 5-second grace | One candidate and one retired path per session | No; duplicate traffic never extends a candidate | Commit, replacement by a newer candidate, expiry, session removal | No |
 | Routing snapshot and generation | `RoutingState` | Current immutable `RoutingTable` or `None`, plus an integer generation | No clock | None | One current snapshot | Not applicable | Whole-snapshot replacement or disable | No |
 
 `max_fragments_per_group`, `max_pending_groups`, and deduplication
@@ -43,8 +45,10 @@ Each state domain has one owner:
   and their unique-progress time.
 - `PythonDataPlaneProcessor` separately owns multipart output metadata
   associated with those groups.
-- `SecureState` owns replay records, independent pending and active session
-  stores, each session's private nonces, promotion, and their statistics.
+- `SecureState` owns handshake replay records, independent pending and active
+  session stores, promotion, and their statistics. Each active
+  `LogicalSession` owns its key epochs (with their replay ledgers) and its path
+  state.
 - `Forwarder` owns the immutable dense zero-based numeric egress registry,
   including IDs for unnamed legacy destinations.
 - `RoutingState` owns the active routing snapshot and generation number.
@@ -107,29 +111,35 @@ UDPSEC separates two clock domains:
 - Wall time is used for the externally meaningful handshake freshness check,
   pong timestamps, and diagnostics. The handshake window accepts a difference
   of exactly 30 seconds and rejects a larger difference.
-- Monotonic time owns replay TTL, pending creation and TTL, active creation and
-  last-seen time, active TTL, nonce TTL, and local capacity ordering.
+- Monotonic time owns handshake replay TTL, pending creation and TTL, active
+  creation, last-seen time, and TTL, key-epoch overlap and refresh lifetimes,
+  path-candidate and retired-path deadlines, and local capacity ordering. DATA
+  nonces have no TTL.
 
 Ingress network policy is applied before secure-state clock observation or
-mutation. Every allowed UDPSEC packet uses one monotonic observation for its
-local lifecycle decisions.
+mutation. Deadline-sensitive UDPSEC admissions take a fresh monotonic
+observation at the decision point, so processing delay cannot freeze or extend
+a deadline.
 
 Routing snapshots and processor-owned TAG contexts have no independent clock.
 TAG context follows assembler lifecycle notifications.
 
 ## Pending-To-Active Promotion
 
-ServerHello installs address-bound pending state with authenticated station
-identity, separate C2S and S2C AES-GCM owners, creation time, and a private
-nonce set. It leaves any active session at that address intact. Pending failure,
-timeout, expiry, same-address pending replacement, or pending capacity eviction
-also leaves that active state intact.
+ServerHello installs pending state keyed by listener and exact peer address,
+with the authenticated station identity, the session locator minted for it, a
+creation time, and a pending key epoch (separate C2S and S2C AES-GCM owners and
+its nonce ledger). It leaves every active session intact. Pending failure,
+timeout, expiry, same-relation pending replacement, or pending capacity
+eviction also leaves active state intact.
 
 Promotion requires a DATA packet decryptable by the pending C2S owner and a
 strict sequence-zero confirmation ping for the authenticated station. Its nonce
-is admitted before promotion. Promotion transfers both directional owners and
-the nonce set, removes the pending entry, and replaces any same-address active
-entry as one transition. The response is a sequence-zero pong encrypted by the
+is admitted before promotion. Promotion creates the active `LogicalSession`
+with the candidate's locator and key epoch (including the admitted
+confirmation nonce) and a fresh path state whose active path is the confirming
+address. In the same transition it replaces any active session already on that
+path for the listener. The response is a sequence-zero pong encrypted by the
 promoted S2C owner. Ordinary active ping sequences are built-in integers greater
 than zero.
 
@@ -142,7 +152,9 @@ for longer:
 - an exact multipart fragment duplicate does not refresh group progress time;
 - a repeated handshake replay key does not refresh its expiry;
 - pending-session traffic does not refresh its fixed creation-based lifetime;
-- a repeated data nonce does not refresh its expiry.
+- a repeated DATA nonce is rejected; nonces have no expiry to refresh;
+- repeated traffic from a migration candidate never extends its fixed
+  lifetime.
 
 The intended refresh cases are different:
 
@@ -166,10 +178,13 @@ victim is selected:
 - deduplication evicts the oldest currently live insertion;
 - multipart assembly evicts the least-recently-progressed group, using
   `AssemblyKey` as a deterministic timestamp tie-break;
-- handshake replay and each pending or active data-nonce set evict their oldest
-  live record;
+- handshake replay evicts its oldest live record;
 - pending sessions evict the oldest live pending entry;
 - active sessions evict the least-recently-active live entry during promotion.
+
+A full DATA nonce ledger is the exception: nothing is evicted. The next
+distinct valid packet fails closed instead, ending the session if the ledger
+belongs to the current key epoch, or discarding only that epoch otherwise.
 
 These policies apply only when the corresponding capacity is enabled. A live
 duplicate is rejected without causing a capacity eviction.
@@ -185,13 +200,15 @@ Lifecycle accounting keeps removal reasons distinct:
 - deduplication distinguishes expiry, capacity eviction, and reset;
 - assembly distinguishes expiry, conflict, completion, capacity eviction, and
   reset;
-- pending state distinguishes expiry, capacity eviction, same-address
+- pending state distinguishes expiry, capacity eviction, same-relation
   replacement, and promotion;
-- active state distinguishes expiry, capacity eviction, and replacement during
-  promotion;
-- nonce state distinguishes its own expiry or capacity eviction from discard
-  with the owning pending or active session. Promotion transfers the pending
-  nonce owner into active state rather than discarding it.
+- active state distinguishes expiry, capacity eviction, replacement during
+  promotion, and graceful close; nonce-ledger exhaustion is counted separately;
+- DATA nonce records are discarded only with their owning key epoch.
+  Promotion transfers the pending epoch, including its ledger, into the active
+  session rather than discarding it;
+- key-epoch refresh and path migration keep their own counters for created,
+  committed, replaced, and expired transitions.
 
 Processor-owned TAG context has no separate statistics. It is removed because
 its assembler generation was discarded, or consumed when that generation
@@ -260,8 +277,8 @@ All state in the table is in memory:
   lifetime of the current runtime process; that state is not shared with
   another process;
 - service restart loses deduplication history, pending assemblies, multipart
-  metadata, secure replay, pending, active, and nonce state, and runtime routing
-  changes;
+  metadata, all UDPSEC session, key-epoch, path, and replay state, and runtime
+  routing changes;
 - independent processes do not share state;
 - numeric egress target IDs are process-local registry positions, not stable
   external identifiers or operator configuration values;
@@ -271,14 +288,15 @@ All state in the table is in memory:
 - queue, processor, egress-operation, and traffic counters are in-memory
   lifetime values for current runtime component instances and restart from
   zero with a new service process;
-- secure pending and active cleanup is driven by allowed traffic rather than a
-  background cleanup timer.
+- secure pending, active, epoch, and path cleanup is driven by allowed traffic
+  and, when UDPSEC is configured, by one periodic maintenance task, so idle
+  state still expires without traffic.
 
 This model makes current Python behavior deterministic and testable. It does
 not provide persistence, restoration, or distributed coordination.
 
 See also [Deduplication](Deduplication),
 [Multipart NMEA Assembly](Multipart-NMEA-Assembly),
-[TAG Handling](TAG-Handling), [UDPSEC Security and State](Security-Model),
+[TAG Handling](TAG-Handling), [UDPSECv2 Secure Transport](UDPSECv2),
 [Runtime Routing Control](Runtime-Routing-Control), and
 [Runtime Observability](Runtime-Observability).

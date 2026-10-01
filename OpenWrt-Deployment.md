@@ -1,141 +1,113 @@
 # OpenWrt Deployment
 
-OpenWrt 25.12 is a production-oriented edge deployment environment for
-`aismixer` and `nmea_sproxy`. The signed packages run the current Python
-implementation as OpenWrt services managed by procd. This page covers
-repository trust, architecture selection, storage planning, installation,
-service lifecycle, endpoint identities, UDPSEC trust, and physical serial AIS
-ingress.
+OpenWrt 25.12 is a full edge-deployment target. A router can run
+`nmea_sproxy` next to an AIS receiver, run `aismixer` as a local mixer, or both.
+The signed AISMixer packages run the Python implementation as procd services.
+This page covers feed selection, storage, safe installation, service
+lifecycle, UDPSEC trust provisioning, serial receivers, and updates.
+
+> **Package line and compatibility.** The published packages are
+> **`0.2.1-r4`**, built from the pinned **v0.2.1** release source. They predate
+> the UDPSECv2 session continuity in current `main` (session locator, key-epoch
+> refresh, path migration, and liveness recovery), and their UDPSEC wire format
+> does **not** interoperate with current source builds. Do not pair a packaged
+> station with a mixer installed from current `main`, or the reverse. Keep both
+> ends of every UDPSEC relation on the same release line. Packages containing
+> the newer work need a later release, at which the package recipe is repinned
+> and the feeds are rebuilt. See [Release and Compatibility](Release-and-Compatibility).
 
 ## Supported scope
 
-The currently published package repositories are:
-
-| OpenWrt version | Package architecture | Repository index |
-| --- | --- | --- |
-| OpenWrt 25.12 | `x86_64` | [`https://aismixer.net/openwrt/25.12/x86_64/packages.adb`](https://aismixer.net/openwrt/25.12/x86_64/packages.adb) |
-| OpenWrt 25.12 | `mips_24kc` | [`https://aismixer.net/openwrt/25.12/mips_24kc/packages.adb`](https://aismixer.net/openwrt/25.12/mips_24kc/packages.adb) |
-
-Both architectures use the same AISMixer repository signing key. Select only
-the repository whose package architecture matches the official OpenWrt feeds
-configured on the device.
-
 | Item | Current published support |
 | --- | --- |
-| Repository format | Signed APK v3 repository |
-| Published package version | `0.2.1-r4` for all three packages |
-| Runtime implementation | Python |
-| Service manager | procd through `/etc/init.d` scripts |
-| Distribution | Signed public repository at `aismixer.net` |
+| OpenWrt version | 25.12 |
+| Feeds | `x86_64`, `mips_24kc` |
+| Package version | `0.2.1-r4` for `aismixer-common`, `aismixer`, and `nmea_sproxy` |
+| Source | Pinned v0.2.1 release commit |
+| Runtime | Python 3 |
+| Service manager | procd, through `/etc/init.d/aismixer` and `/etc/init.d/nmea_sproxy` |
+| Repository | Signed APK v3 repository at `aismixer.net` |
+| Configuration | YAML files under `/etc/aismixer` and `/etc/nmea_sproxy`; no UCI integration |
 
-The current packages do not provide a native C runtime, UCI integration, or
-OpenWrt multi-instance services. See
-[Current package boundaries and planned work](#current-package-boundaries-and-planned-work)
-for that implemented/planned boundary.
+| Feed | Signed repository index |
+| --- | --- |
+| `x86_64` | [`https://aismixer.net/openwrt/25.12/x86_64/packages.adb`](https://aismixer.net/openwrt/25.12/x86_64/packages.adb) |
+| `mips_24kc` | [`https://aismixer.net/openwrt/25.12/mips_24kc/packages.adb`](https://aismixer.net/openwrt/25.12/mips_24kc/packages.adb) |
 
-## Select the package architecture
+## Package architecture versus feed architecture
 
-Some tools report a broad machine architecture rather than the architecture
-used in package-feed paths. For example:
+The packages declare `PKGARCH:=all` because their Python and shell payload is
+architecture-independent. That does not make them available in every feed: they
+depend on target-specific Python, cryptography, serial, and YAML packages from
+the official OpenWrt feeds. `x86_64` and `mips_24kc` are the feeds currently
+built, published, and validated; other targets are not intentionally excluded,
+but no other feed is published.
 
-```sh
-apk --print-arch
-```
-
-may report `mips`, while the official OpenWrt package feeds configured for the
-device use `mips_24kc`. Do not guess the AISMixer repository architecture from
-`apk --print-arch` alone. Match the architecture segment used by the official
-OpenWrt package feeds.
-
-On OpenWrt 25.12, inspect the configured distribution feeds, for example:
+Select the AISMixer feed that matches the architecture of the **official
+OpenWrt feeds** configured on the device. Tools such as `apk --print-arch` may
+report a broad value (for example `mips`) rather than the feed architecture
+(`mips_24kc`). Inspect the configured feeds instead:
 
 ```sh
 grep '/packages/' /etc/apk/repositories.d/distfeeds.list
-```
-
-If that filter does not show enough context, inspect the file directly:
-
-```sh
+# or
 cat /etc/apk/repositories.d/distfeeds.list
 ```
 
-`/etc/apk/repositories.d/distfeeds.list` is the current OpenWrt 25.12 layout;
-future OpenWrt releases may organize repository configuration differently.
+`/etc/apk/repositories.d/distfeeds.list` is the OpenWrt 25.12 layout; later
+OpenWrt releases may organize repository configuration differently.
 
 ## Plan writable storage
 
-The current OpenWrt packages use the Python implementation and dependencies
-that include cryptographic and serial libraries. Their installed footprint
-therefore requires materially more writable space than a minimal OpenWrt
-installation. Check the active root filesystem before installation:
+Python, its cryptography and serial libraries, and the AISMixer packages need
+materially more writable space than a minimal OpenWrt image. Check before
+installing:
 
 ```sh
 df -h /
 ```
 
-Package installation writes into the active OpenWrt overlay. If internal
-writable storage is insufficient, extroot is a standard OpenWrt deployment
-option for placing that overlay on external storage. Extroot is not mandatory
-when the device already has sufficient writable space. When services depend on
-external storage, choose storage that is stable and available during boot.
+Packages install into the active overlay. If internal writable storage is
+insufficient, extroot is the standard OpenWrt way to place the overlay on
+external storage. It is not mandatory when space suffices. When services depend
+on external storage, use storage that is stable and present at boot.
 
 ## Package model
 
-The repository contains three packages:
-
-| Package | Purpose | Direct shared dependency |
+| Package | Contents | Depends on |
 | --- | --- | --- |
-| `aismixer-common` | Shared Python runtime modules, key tooling, and common utilities | Python 3 |
-| `aismixer` | Mixer/router service, UDPSEC server support, and `aismixerctl` | `aismixer-common` |
-| `nmea_sproxy` | One station-side UDP or serial input to one UDPSEC or explicit plain-UDP output | `aismixer-common` |
+| `aismixer-common` | Shared Python modules under `/usr/lib/aismixer/core/` and the key tool `/usr/lib/aismixer/tools/aismixer_keys.py` | Python 3, cryptography |
+| `aismixer` | Mixer, router, UDPSEC server, `/usr/bin/aismixer`, `/usr/bin/aismixerctl`, `/etc/init.d/aismixer` | `aismixer-common` of exactly the same version and revision |
+| `nmea_sproxy` | Station proxy `/usr/bin/nmea_sproxy`, `/etc/init.d/nmea_sproxy` | `aismixer-common` of exactly the same version and revision, pySerial |
 
-`aismixer` and `nmea_sproxy` may be installed independently. APK resolves
-`aismixer-common` and the other required Python dependencies automatically;
-operators normally do not install `aismixer-common` directly.
+`aismixer` and `nmea_sproxy` install independently; APK resolves
+`aismixer-common` automatically. The exact-revision pin keeps the shared runtime
+modules in lockstep with the service that imports them.
 
-The package recipe installs these important paths.
+Configuration and identity layout:
 
-### `aismixer`
+| Path | Package treatment |
+| --- | --- |
+| `/etc/aismixer/config.yaml` | Declared conffile |
+| `/etc/aismixer/udp_alias_map.yaml` | Declared conffile |
+| `/etc/aismixer/authorized_keys.yaml` | Declared conffile (ships `authorized_clients: []`) |
+| `/etc/aismixer/keys/` | Empty directory, mode `0700`; identity generated locally |
+| `/etc/nmea_sproxy/config.yaml` | Declared conffile (the singleton relation) |
+| `/etc/nmea_sproxy/instances/` | Shipped empty; operator-created named relations, not conffiles |
+| `/etc/nmea_sproxy/keys/` | Empty directory, mode `0700`; identity and trust provisioned locally |
 
-```text
-/usr/bin/aismixer
-/usr/bin/aismixerctl
-/usr/lib/aismixer/...
-/etc/init.d/aismixer
-/etc/aismixer/config.yaml
-/etc/aismixer/udp_alias_map.yaml
-/etc/aismixer/authorized_keys.yaml
-/etc/aismixer/keys/
-```
+No private key is shipped in any package.
 
-### nmea_sproxy
+## Trust the repository and add the feed
 
-```text
-/usr/bin/nmea_sproxy
-/usr/lib/aismixer/nmea_sproxy/...
-/etc/init.d/nmea_sproxy
-/etc/nmea_sproxy/config.yaml
-/etc/nmea_sproxy/keys/
-```
+Repository trust material:
 
-Shared modules are installed below `/usr/lib/aismixer/core/`; the shared key
-tool is `/usr/lib/aismixer/tools/aismixer_keys.py`.
+- public key: [`https://aismixer.net/openwrt/keys/aismixer-openwrt.pem`](https://aismixer.net/openwrt/keys/aismixer-openwrt.pem)
+- SHA-256 of the key file:
+  `170d30219e0e05d59898cd8ccd5ec9804e915df7882ab56b8e869ef6e99c8f9c`
 
-## Signed repository and trust bootstrap
-
-The repository trust material is:
-
-- public key:
-  [`https://aismixer.net/openwrt/keys/aismixer-openwrt.pem`](https://aismixer.net/openwrt/keys/aismixer-openwrt.pem);
-- public-key SHA-256:
-  `170d30219e0e05d59898cd8ccd5ec9804e915df7882ab56b8e869ef6e99c8f9c`.
-
-The `x86_64` and `mips_24kc` indexes listed above are both signed with this
-key.
-
-Run the following as `root`. It adds the AISMixer feed without replacing any
-operator-defined custom repositories. Set `AISMIXER_ARCH` only after matching
-it to the architecture used by the configured official feeds:
+Both feeds are signed with this key. As `root`, after choosing the architecture
+as described above:
 
 ```sh
 AISMIXER_ARCH='x86_64'
@@ -144,8 +116,8 @@ AISMIXER_ARCH='x86_64'
 
 wget -O /etc/apk/keys/aismixer-openwrt.pem \
   https://aismixer.net/openwrt/keys/aismixer-openwrt.pem
-
 chmod 0644 /etc/apk/keys/aismixer-openwrt.pem
+sha256sum /etc/apk/keys/aismixer-openwrt.pem
 
 REPO_FILE=/etc/apk/repositories.d/customfeeds.list
 REPO_URL="https://aismixer.net/openwrt/25.12/${AISMIXER_ARCH}/packages.adb"
@@ -156,294 +128,184 @@ grep -qxF "$REPO_URL" "$REPO_FILE" 2>/dev/null || {
 }
 
 apk update
-apk add aismixer
 ```
 
-To compare the downloaded key with the published value, run:
+This adds the feed without replacing other custom repositories. Once the key
+is trusted, APK signatures authenticate the repository and packages. Checking
+the fingerprint from the same HTTPS origin is a useful integrity check, not an
+independent second trust channel. Never use `--allow-untrusted`, and do not run
+a blanket `apk upgrade` as part of an AISMixer installation.
+
+## Install `aismixer`
+
+**First-start safety.** OpenWrt package hooks enable **and start** the service
+during `apk add`, before you have reviewed anything. The packaged configuration
+listens broadly: UDPSEC on port 19999, plain UDP on 17778 (IPv4) and 17770
+(IPv6) without allow-lists, with local control enabled. Apply firewall rules or
+network isolation **before** installing, then stop the service immediately and
+configure it:
 
 ```sh
-sha256sum /etc/apk/keys/aismixer-openwrt.pem
+apk add aismixer
+/etc/init.d/aismixer stop
+vi /etc/aismixer/config.yaml
+vi /etc/aismixer/authorized_keys.yaml
+/etc/init.d/aismixer start
+/etc/init.d/aismixer status
+logread -e aismixer
 ```
 
-`/etc/apk/keys/` is the package-manager trust store used here. Once this
-public key is trusted, APK signatures authenticate the repository and package
-artifacts. Downloading the key and checking its fingerprint from the same
-HTTPS origin is a useful identity and integrity check, but it is not an
-independent second trust channel or stronger authentication than the HTTPS
-bootstrap itself.
+Before each start, the init script:
 
-Install the station-side proxy package with:
+1. creates `/etc/aismixer/keys` (mode `0700`) and `/run/aismixer`;
+2. if the server private key exists, derives or repairs the matching public key;
+3. if only a public key exists, refuses to start rather than replace the
+   identity (`Refusing to replace incomplete server identity: public key exists without private key`);
+4. if neither exists, generates a new local server identity; and
+5. registers the process with procd, with logging to logd and a respawn
+   policy.
+
+This differs from Debian-family deployments, where the server identity is
+prepared only when `sec_inputs` is configured. The packaged configuration
+enables the control socket at `/run/aismixer/control.sock`; the CLI is
+`/usr/bin/aismixerctl` (see [Runtime Routing Control](Runtime-Routing-Control)).
+
+## Install `nmea_sproxy`
+
+Install the station proxy instead of, or alongside, the mixer:
 
 ```sh
 apk add nmea_sproxy
-```
-
-Do not use `--allow-untrusted`, and do not perform a blanket `apk upgrade` as
-part of an AISMixer ecosystem installation.
-
-## Configuration and preserved operator state
-
-The OpenWrt configuration and identity layout is:
-
-| Service | Path | Package treatment |
-| --- | --- | --- |
-| `aismixer` | `/etc/aismixer/config.yaml` | Declared conffile |
-| `aismixer` | `/etc/aismixer/udp_alias_map.yaml` | Declared conffile |
-| `aismixer` | `/etc/aismixer/authorized_keys.yaml` | Declared conffile |
-| `aismixer` | `/etc/aismixer/keys/` | Empty directory installed; identity generated locally; no private key packaged |
-| `nmea_sproxy` | `/etc/nmea_sproxy/config.yaml` | Declared conffile |
-| `nmea_sproxy` | `/etc/nmea_sproxy/keys/` | Empty directory installed; identity and trust material generated or provisioned locally |
-
-The declared conffiles are operator-managed configuration and are intended to
-survive package upgrades. Endpoint private keys and trusted peer material are
-created or provisioned locally and must not be replaced merely because a
-package is upgraded.
-
-Use the packaged files as starting points rather than copying large examples
-from this Wiki:
-
-- [`aismixer` OpenWrt configuration](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/config.yaml)
-- [`nmea_sproxy` system configuration](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/config.system.yaml)
-- [Configuration and Examples](Configuration)
-
-## Service lifecycle with procd
-
-OpenWrt does not use the systemd installation path documented for conventional
-Linux. The current packages install these procd services:
-
-```text
-/etc/init.d/aismixer
-/etc/init.d/nmea_sproxy
-```
-
-OpenWrt's package post-install handling enables and attempts to start each
-installed service. Consequently, `apk add aismixer` normally prepares the
-mixer identity and launches the `aismixer` service. With the packaged UDPSEC
-proxy configuration, `apk add nmea_sproxy` prepares the station identity but
-safely leaves the runtime stopped when its required peer key has not been
-provisioned; the package installation itself still succeeds.
-
-Enable and manage the `aismixer` service with:
-
-```sh
-/etc/init.d/aismixer enable
-/etc/init.d/aismixer start
-/etc/init.d/aismixer status
-/etc/init.d/aismixer restart
-```
-
-Enable and manage the station proxy with:
-
-```sh
-/etc/init.d/nmea_sproxy enable
+/etc/init.d/nmea_sproxy stop
+vi /etc/nmea_sproxy/config.yaml
+# provision /etc/nmea_sproxy/keys as described below
 /etc/init.d/nmea_sproxy start
 /etc/init.d/nmea_sproxy status
-/etc/init.d/nmea_sproxy restart
+logread -e nmea_sproxy
 ```
 
-Both init scripts send runtime standard output and error to OpenWrt logging and
-register a procd respawn policy after successful startup preparation.
+The seeded relation reads UDP on `::` port 50000 without `allow_from` and sends
+UDPSEC to the placeholder `192.0.2.10` port `17777`, while the packaged mixer
+configuration listens on 19999, a known mismatch in the shipped files to be
+corrected separately. This Wiki's examples use 17779 for UDPSEC. Ports are
+operator-chosen: make the mixer's `sec_inputs` port and every station's
+`output.port` agree, set `output.host` to the mixer, restrict the input, and
+set `station_id`. A fresh UDPSEC relation has no trusted mixer key, so its
+automatic first start fails preflight by design; installation alone does not
+create a working relation.
 
-### `aismixer` startup
+### `nmea_sproxy` relations
 
-Before registering the runtime with procd, the `aismixer` init script:
+The init script starts one procd instance per relation:
 
-1. creates `/etc/aismixer/keys/` and `/run/aismixer`;
-2. creates the local server identity when both identity files are absent, or
-   repairs the derived public key from an existing private key; and
-3. refuses an incomplete public-only identity instead of replacing it with a
-   new private identity.
+| Relation | Configuration |
+| --- | --- |
+| Singleton | `/etc/nmea_sproxy/config.yaml` |
+| Named relation `<name>` | `/etc/nmea_sproxy/instances/<name>.yaml` |
 
-The packaged default configuration enables the local control socket at
-`/run/aismixer/control.sock`, and the operator command is
-`/usr/bin/aismixerctl`. See [Runtime Routing Control](Runtime-Routing-Control)
-for control semantics and authorization boundaries.
+Every regular `*.yaml` file in `instances/` whose name matches
+`[A-Za-z0-9][A-Za-z0-9_.-]*` becomes a named relation. Choose an unused name
+and a unique UDP listener or serial device before creating one:
 
-### nmea_sproxy startup
+```sh
+mkdir -p /etc/nmea_sproxy/instances
+cp /etc/nmea_sproxy/config.yaml /etc/nmea_sproxy/instances/boat.yaml
+vi /etc/nmea_sproxy/instances/boat.yaml
+/etc/init.d/nmea_sproxy restart
+ubus call service list '{"name":"nmea_sproxy"}'
+logread -e nmea_sproxy
+```
 
-The current OpenWrt package provides one singleton `nmea_sproxy` service using
-`/etc/nmea_sproxy/config.yaml`. It does not provide the conventional-Linux
-`nmea_sproxy@name` systemd template model.
+- Adding, deleting, or renaming a relation file needs an init-service restart;
+  there is no per-relation enable command.
+- Do not name a relation `instance1` while the singleton is active; procd uses
+  that internal name for the unnamed singleton, and such a file is skipped.
+- Only `/etc/nmea_sproxy/config.yaml` is a package conffile. Named relation
+  files and keys are operator files.
+- OpenWrt 25.12 has no Python `setproctitle` package, so relations are
+  identified by their procd instance names rather than process titles.
 
-Before registering the runtime with procd, its init script:
+### Per-relation preflight
 
-1. verifies that the configuration file exists;
-2. creates or repairs the local station identity without replacing an existing
-   private key;
-3. loads and validates the runtime configuration; and
-4. for UDPSEC output, verifies that the configured peer public key exists, is
-   readable, and is a valid public key.
+Before registering a relation with procd, the init script loads its
+configuration and, for UDPSEC output, ensures the station identity and loads
+the trusted mixer key. The station identity is created only when both canonical
+key files are absent; partial, invalid, or mismatched material fails closed.
 
-Only a runtime that passes this preparation is registered with procd. Genuine
-runtime failures after launch may therefore use procd respawn; a missing
-UDPSEC trust anchor is handled before launch.
+A relation that fails is skipped, and the others still start:
 
-## Identity generation and key ownership
+```text
+Configuration preflight failed; service not started: <detail>
+Skipping singleton relation after failed preflight: /etc/nmea_sproxy/config.yaml
+Started 1 of 2 configured nmea_sproxy relations; invalid relations were skipped
+No nmea_sproxy relations started; all 1 configured relations were invalid
+```
 
-Two unrelated trust domains are involved:
+Startup fails only when no relation is valid. Preflight checks configuration
+and UDPSEC identity and trust; it does not prove that a UDP address can be bound
+or that a serial device is free. Because a missing trust anchor is caught before
+launch, procd does not respawn a relation that could never establish trust.
 
-1. **APK repository signing identity** authenticates repository and package
-   artifacts to APK after the repository public key is trusted. Its private
-   key is not shipped to OpenWrt hosts.
-2. **UDPSEC endpoint identities for `aismixer` and `nmea_sproxy`** authenticate
-   the mixer and station to each other. Their private keys are generated locally
-   on the OpenWrt host.
+## Provision UDPSEC trust
 
-The exact endpoint identity files are:
+Two unrelated trust domains are involved: the **APK repository key** that
+authenticates packages, and the **UDPSEC endpoint identities** that
+authenticate the mixer and stations to each other. Endpoint identities are
+generated locally and never leave their host.
 
-| Endpoint | Private identity | Derived public identity |
+| Endpoint | Private key | Public key |
 | --- | --- | --- |
 | `aismixer` | `/etc/aismixer/keys/aismixer_private.pem` | `/etc/aismixer/keys/aismixer_public.pem` |
 | `nmea_sproxy` station | `/etc/nmea_sproxy/keys/station_private.pem` | `/etc/nmea_sproxy/keys/station_public.pem` |
 
-Private key files remain local. When a valid private key exists, the init
-scripts preserve it and use the key tool to repair a missing, invalid, or
-mismatched derived public key. If only the public identity exists, startup
-refuses to generate a replacement private identity. This prevents an
-incomplete state from silently changing endpoint identity.
+For one station-to-mixer relation, provision both directions through a channel
+you trust:
 
-The current init scripts do not select an alternate procd user, so they run in
-OpenWrt's default root service context. They set each endpoint key directory
-to mode `0700`; the key tool sets private keys to `0600` and derived public
-keys to `0644`.
+1. **Trust the mixer on the station.** Copy only the mixer's public key to the
+   station's `remote_public_key` path, by default
+   `/etc/nmea_sproxy/keys/aismixer_public.pem`. Never copy a private key.
+2. **Get the station's public value.** Check `ls -l /etc/nmea_sproxy/keys/`.
+   The automatic first start may already have created the station pair. If it
+   exists, print the value without changing the private key:
+   ```sh
+   /usr/bin/python3 /usr/lib/aismixer/tools/aismixer_keys.py station \
+     --keys-dir /etc/nmea_sproxy/keys \
+     --station-id boat_001 \
+     --repair-public
+   ```
+   If neither station file exists, run the same command without
+   `--repair-public` to generate the pair.
+3. **Authorize the station on the mixer.** Add the printed value to the
+   mixer's `/etc/aismixer/authorized_keys.yaml` under the station's exact
+   `station_id`, then restart the mixer:
+   ```yaml
+   authorized_clients:
+     - name: boat_001
+       pubkey: <compressed-public-key-base64>
+   ```
+4. **Start the station** with `/etc/init.d/nmea_sproxy restart` and look for
+   `Mutual ECDHE session confirmed.` in `logread -e nmea_sproxy`.
 
-## Provision UDPSEC peer trust
-
-Local identity generation does **not** establish peer trust. For one
-`nmea_sproxy`-to-`aismixer` UDPSEC relation, provision both directions through
-a trusted operator-controlled channel.
-
-### 1. Trust `aismixer` on the station
-
-Copy only the mixer public identity from:
-
-```text
-/etc/aismixer/keys/aismixer_public.pem
-```
-
-to the path configured as `remote_public_key` on the station. The packaged
-default is:
-
-```text
-/etc/nmea_sproxy/keys/aismixer_public.pem
-```
-
-Never copy the `aismixer` private identity to the station.
-
-### 2. Authorize the station on `aismixer`
-
-The first `nmea_sproxy` start prepares the station identity before checking for
-the UDPSEC peer key. If that peer key is not provisioned yet, the new station
-identity remains in place while the runtime safely stays stopped. After the
-station private identity exists, the OpenWrt-installed key tool can repair its
-public key if needed and print the compressed base64 value required by
-`aismixer`:
-
-```sh
-/usr/bin/python3 /usr/lib/aismixer/tools/aismixer_keys.py station \
-  --keys-dir /etc/nmea_sproxy/keys \
-  --station-id boat_001 \
-  --repair-public
-```
-
-Replace `boat_001` with the `station_id` in
-`/etc/nmea_sproxy/config.yaml`. Add the printed value to
-`/etc/aismixer/authorized_keys.yaml`:
-
-```yaml
-authorized_clients:
-  - name: boat_001
-    pubkey: <compressed-public-key-base64>
-```
-
-`name` must exactly match the proxy's configured `station_id`. Restart the
-`aismixer` service after changing its authorization file, then start or restart
-`nmea_sproxy`:
-
-```sh
-/etc/init.d/aismixer restart
-/etc/init.d/nmea_sproxy restart
-```
-
-Trust material is never fetched, enrolled, or exchanged automatically. See the
-canonical [`nmea_sproxy` key and trust guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md#keys-and-trust-setup)
-for the full operator workflow.
-
-## Expected safe UDPSEC preflight
-
-When UDPSEC output is configured and `remote_public_key` is missing or cannot
-be read, the init script logs:
-
-```text
-UDPSEC peer public key not provisioned; service not started: <path>
-```
-
-When the file is invalid or cannot be loaded as a public key, it logs:
-
-```text
-UDPSEC peer public key invalid or unreadable; service not started: <path>
-```
-
-The runtime is intentionally not launched in either case. This prevents procd
-from repeatedly respawning a process that cannot establish trust. Package
-installation may therefore be successful while the proxy runtime is correctly
-stopped and waiting for peer trust. Provision the `aismixer` public key, then
-start or restart the service.
-
-An explicit plain-UDP output does not require the UDPSEC peer public key. The
-OpenWrt init script still prepares the local station identity before its
-general runtime-readiness check, but the plain-UDP runtime does not load or use
-UDPSEC peer trust.
-
-## Input, output, and routing terminology
-
-`nmea_sproxy` accepts two first-class input types:
-
-- UDP input, either through an explicit `input.type: udp` mapping or the
-  backward-compatible top-level form where `input:` is omitted; and
-- serial or USB virtual serial input through `input.type: serial`.
-
-UDP input is not deprecated and is not a legacy input type. Only its omitted
-`input:` top-level configuration form is described as backward-compatible.
-
-The output types are:
-
-- UDPSEC, through explicit `output.type: udpsec` or the legacy,
-  backward-compatible top-level `remote_host` / `remote_port` form; and
-- explicit plain UDP through `output.type: udp`, for a trusted LAN, VPN, or
-  equivalent external security boundary.
-
-Each proxy process represents one local input to one network output.
-See [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy) for configuration
-and transport details.
-
-The original no-routing behavior of `aismixer` remains **legacy broadcast
-mode**. It is supported and backward-compatible, not deprecated. Routing mode
-instead uses named targets and target-scoped deduplication. See
-[Routing Engine](Routing-Engine); OpenWrt packaging does not change those
-semantics.
+Trust material is never fetched, enrolled, or exchanged automatically. Explicit
+plain-UDP output needs none of these keys. See the
+[`nmea_sproxy` identity and trust guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md#-identity-and-trust)
+and [Security Model](Security-Model#keys-and-manual-trust).
 
 ## Physical serial input
 
-`nmea_sproxy` supports physical serial input, including USB virtual serial
-devices exposed by the operating system. It consumes a serial device path
-through pySerial; it does not implement USB device drivers.
+`nmea_sproxy` reads serial devices through pySerial, including USB receivers
+that the kernel exposes as serial TTYs. It does not implement USB drivers.
 
-Common device classes are:
-
-| Connection | Typical serial device | Driver boundary |
+| Connection | Typical device | Driver |
 | --- | --- | --- |
-| Native UART | `/dev/ttyS*` or another platform-specific TTY path | Platform UART support |
-| USB CDC ACM | `/dev/ttyACM*` | CDC ACM kernel support |
-| USB-UART adapter such as FTDI, CP210x, or CH34x | `/dev/ttyUSB*` | Chipset-appropriate USB-serial kernel support |
-
-Use the actual device path discovered on the system. `/dev/ttyACM0` in this
-example is not a universal or persistent path:
+| Native UART | `/dev/ttyS*` or another platform-specific TTY | Platform UART support |
+| USB CDC ACM | `/dev/ttyACM*` | CDC ACM kernel support (`kmod-usb-acm`) |
+| USB-UART adapter (FTDI, CP210x, CH34x) | `/dev/ttyUSB*` | The chipset's USB-serial kernel module |
 
 ```yaml
 input:
   type: serial
-  port: /dev/ttyACM0
+  port: /dev/ttyACM0       # use the device actually present
   baudrate: 38400
   bytesize: 8
   parity: N
@@ -455,40 +317,24 @@ input:
 
 ### Kernel-driver handling
 
-The driver required for a serial endpoint may be built into the OpenWrt
-kernel, already installed as a kernel module, or available through the matching
-OpenWrt `kmod` package. A device with USB ports does not necessarily include
-CDC ACM support in its installed image.
-
-For a CDC ACM receiver, check whether the package is installed:
+A required driver may be built into the image, already installed, or available
+as the matching OpenWrt `kmod` package; USB ports alone do not imply CDC ACM
+support. For a CDC ACM receiver:
 
 ```sh
-apk info -e kmod-usb-acm
+apk info -e kmod-usb-acm || apk add kmod-usb-acm
 ```
 
-If CDC ACM support is needed, is not already built in or installed, and the
-matching OpenWrt feed provides it, install:
-
-```sh
-apk add kmod-usb-acm
-```
-
-When the matching driver is available, OpenWrt hotplug and kmodloader normally
-handle module loading and device binding automatically. Manual boot-time
-`modprobe` commands are not part of the normal setup.
-
-`kmod-usb-acm` is conditional hardware support, not a mandatory
-`nmea_sproxy` dependency. UDP input and native UART input do not require it.
-USB-UART devices using FTDI, CP210x, CH34x, or another chipset require their
-matching OpenWrt driver when that support is not already present.
+When the driver is present, hotplug and kmodloader handle loading and binding;
+manual `modprobe` at boot is not part of the normal setup. `kmod-usb-acm` is
+conditional hardware support, not a dependency: UDP input and native UARTs do
+not need it.
 
 ### Serial-device names
 
-`/dev/ttyACM0` or `/dev/ttyUSB0` is the serial character device presented
-through the Linux TTY layer. `/dev/serial/by-id/...` is a persistent
-userspace-created alias commonly available on full Linux distributions, but
-OpenWrt does not guarantee that this alias exists. Inspect what the kernel and
-hotplug system actually created:
+`/dev/ttyACM0` or `/dev/ttyUSB0` is the device the kernel created.
+`/dev/serial/by-id/...` is a userspace alias common on full Linux
+distributions, but OpenWrt does not guarantee it. Check what exists:
 
 ```sh
 dmesg | tail -n 30
@@ -496,14 +342,15 @@ logread | tail -n 30
 ls -l /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
 ```
 
-Numbering such as `ttyACM0` versus `ttyACM1`, or `ttyUSB0` versus `ttyUSB1`, is
-not inherently persistent when several similar devices are attached. Confirm
-the mapping after hardware or boot-order changes.
+Numbering such as `ttyACM0` versus `ttyACM1` is not persistent when several
+similar devices are attached; confirm the mapping after hardware or boot-order
+changes.
 
 ### Optional raw serial verification
 
-Because pySerial is already part of the `nmea_sproxy` serial deployment, it is
-the preferred bounded raw-input check. Substitute the actual device path:
+pySerial is already installed with `nmea_sproxy`, so it is the simplest bounded
+raw-input check. Stop any relation using the device first, and substitute the
+real path:
 
 ```sh
 python3 - <<'PY'
@@ -527,98 +374,67 @@ ser.close()
 PY
 ```
 
-`/dev/ttyACM0` is only an example. Use the device path discovered on the
-system. `38400 8N1` (38400 baud, 8 data bits, no parity, and one stop bit) is a
-common AIS/NMEA serial configuration, but the receiver's own configuration is
-authoritative. Seeing `!AIVDM` or `!AIVDO` data verifies the receiver, TTY, and
-pySerial path independently of `nmea_sproxy`.
-
-OpenWrt images may omit `stty`. For optional serial diagnostics, install:
-
-```sh
-apk add coreutils-stty
-```
-
-Then inspect the endpoint, for example:
-
-```sh
-stty -F /dev/ttyACM0 -a
-```
-
-`coreutils-stty` is optional diagnostic tooling, not a runtime dependency.
-pySerial configures the endpoint used by `nmea_sproxy`.
+`38400 8N1` is common for AIS receivers, but the receiver's own configuration
+is authoritative. Seeing `!AIVDM` or `!AIVDO` lines verifies the receiver, TTY,
+and pySerial path independently of `nmea_sproxy`. For optional diagnostics,
+`apk add coreutils-stty` provides `stty -F /dev/ttyACM0 -a`; it is not a
+runtime dependency.
 
 ### Non-TTY USB devices
 
-If a physical receiver uses a vendor-specific USB protocol and the operating
-system does not expose it as a serial TTY device, the current
-`nmea_sproxy` pySerial input cannot consume that device directly. Such hardware
-requires either an appropriate operating-system or kernel driver that exposes
-a serial endpoint, or a future separate input backend.
+A receiver that uses a vendor-specific USB protocol and is not exposed as a
+serial TTY cannot be read by the current pySerial input. It needs an operating
+system driver that exposes a serial device, or a different input backend that
+does not exist today.
 
 ## Startup on resource-constrained targets
 
-On resource-constrained OpenWrt systems, cold-starting Python, loading modules
-from flash or extroot, and importing cryptographic and parser dependencies may
-make `aismixer`, `nmea_sproxy`, or `aismixerctl` take a few seconds to begin
-execution. This is startup and import latency. Long-running daemon services do
-not pay that startup cost for each AIS packet, and page cache may make later
-launches faster. This observation is not a throughput or capacity benchmark.
+Cold-starting Python and importing cryptographic and parser modules from flash
+or extroot can make `aismixer`, `nmea_sproxy`, or `aismixerctl` take a few
+seconds to start. This is start-up latency, not a per-packet cost, and page
+cache may make later launches faster. It is not a throughput or capacity
+benchmark.
 
-## OpenWrt 25.12 mips_24kc validation
+## Validation status
 
-The published OpenWrt 25.12 `mips_24kc` package path has been functionally and
-operationally validated end to end with:
+The `mips_24kc` deployment path of the published package line has been
+validated end to end:
 
 ```text
 physical AIS serial source
   -> nmea_sproxy
-  -> authenticated mutual-ECDHE UDPSEC
-  -> aismixer UDPSEC ingress
-  -> processing
-  -> egress
+  -> authenticated UDPSEC
+  -> aismixer UDPSEC ingress, processing, and egress
   -> aismixerctl runtime control and statistics
   -> procd service operation
 ```
 
-The validation also demonstrated bounded ingress, processing, and egress
-operation without observed processing failures or queue backpressure during
-the validation run. This was functional and operational validation, not a
-controlled throughput or capacity benchmark, and it does not guarantee
-performance for every `mips_24kc` system.
+The run showed no processing failures or queue backpressure. It was a
+functional and operational validation, not a throughput or capacity benchmark,
+and it does not guarantee behaviour on every `mips_24kc` device.
 
-## Compact operational verification
-
-The following commands answer the usual post-install questions:
+## Operational checks
 
 ```sh
-apk list -I | grep -E '^(aismixer|nmea_sproxy)-'
+apk list -I | grep -E '^(aismixer|nmea_sproxy)'
 /etc/init.d/aismixer status
 /etc/init.d/nmea_sproxy status
+ubus call service list '{"name":"nmea_sproxy"}'
 logread -e aismixer
 logread -e nmea_sproxy
 ls -l /run/aismixer/control.sock
 aismixerctl status
 ```
 
-Interpret them as follows:
+These show the installed package revisions, the procd service state, the running
+relations, start-up, preflight, and runtime messages, and whether the control
+socket exists and answers. A deliberately disabled control socket is a valid
+configuration; the last two checks then fail as expected. Symptom-oriented help
+is in [Troubleshooting](Troubleshooting#openwrt-packages).
 
-- `apk list -I` shows which AISMixer ecosystem packages are installed;
-- the init scripts report current procd service state;
-- `logread` shows startup, identity, preflight, and runtime messages;
-- the socket listing confirms whether the configured local control socket
-  exists; and
-- `aismixerctl status` confirms that the enabled control socket responds.
+## Updates and removal
 
-If the station log contains one of the safe-preflight messages above, complete
-peer-trust provisioning and start the service again. A disabled control socket
-is a valid operator configuration; in that case, the socket and
-`aismixerctl status` checks are not expected to succeed.
-
-## Targeted package updates
-
-Leave the repository URL in `customfeeds.list`, refresh package metadata, and
-target only the applicable installed AISMixer ecosystem packages:
+Refresh metadata and update only the AISMixer packages installed on the device:
 
 ```sh
 apk update
@@ -626,44 +442,42 @@ apk add --upgrade aismixer
 apk add --upgrade nmea_sproxy
 ```
 
-Run only the package commands relevant to the OpenWrt host. APK resolves
-updates to `aismixer-common` as a dependency. For a UDPSEC relation, keep both
-endpoints on compatible runtime versions and restart the affected services
-after the targeted package update.
+- `aismixer-common` is upgraded together with the services that pin it.
+- The upgrade hook stops and starts the service even if it was manually
+  stopped, while keeping its boot enable or disable state.
+- Declared conffiles keep operator configuration. Endpoint keys and named
+  relation files are operator files and are not replaced by an upgrade.
+- Do not use a global `apk upgrade` as an AISMixer update procedure.
+- `apk del aismixer` or `apk del nmea_sproxy` stops, disables, and removes the
+  service. There is no project-specific purge contract, so back up
+  `/etc/aismixer` or `/etc/nmea_sproxy`, including keys, before removal.
 
-Declared conffiles are intended to retain operator configuration. Endpoint
-identity files are locally generated rather than package payload and must not
-be replaced during an upgrade. Review package-manager messages and the
-effective configuration before restarting. Do not use a global `apk upgrade`
-as an AISMixer ecosystem update procedure.
+A later package release that contains the current UDPSEC work will change the
+wire format. When it is published, upgrade the mixer and all of its stations in
+the same maintenance window.
 
-## Current package boundaries and planned work
+## Package boundaries
 
-The current packages provide:
-
-- signed OpenWrt APK packages;
-- procd lifecycle integration;
-- the local configuration and key layout documented above;
-- independent installation of `aismixer` and `nmea_sproxy`;
-- one singleton OpenWrt `nmea_sproxy` service; and
-- safe UDPSEC startup preflight before the runtime is launched.
-
-Future work may introduce UCI integration, named multiple `nmea_sproxy` procd
-instances, and OpenWrt-oriented configuration integration. No such behavior,
-syntax, or service model is implemented or promised. The conventional-Linux
-`nmea_sproxy@name` systemd model will not simply be copied to OpenWrt; any
-multi-instance design will require a separately defined OpenWrt-specific model.
+The packages provide signed APK distribution, procd integration, independent
+installation of `aismixer` and `nmea_sproxy`, a singleton plus named
+`nmea_sproxy` relations, per-relation preflight, and local identity generation.
+They do not provide UCI configuration, a native runtime, or a dedicated non-root
+service account; the services run as root. Routing semantics, including legacy
+fan-out and named routes, are the same as on other platforms (see
+[Routing Engine](Routing-Engine)).
 
 ## Further documentation
 
-- [Installation and Operations](Installation-and-Operations)
+- [Quick Start](Quick-Start)
+- [Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy)
+- [UDPSECv2 Secure Transport](UDPSECv2)
+- [Release and Compatibility](Release-and-Compatibility)
+- [Troubleshooting](Troubleshooting)
 - [Configuration and Examples](Configuration)
-- [Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy)
-- [UDPSEC Security and State](Security-Model)
-- [Routing Engine](Routing-Engine)
-- [Operational Boundaries](Known-Limitations)
-- [Main repository README](https://github.com/iliyan85/aismixer/blob/main/README.md)
-- [`nmea_sproxy` operator guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)
+- [README: OpenWrt 25.12](https://github.com/iliyan85/aismixer/blob/main/README.md#-openwrt-2512)
+- [`nmea_sproxy` guide: OpenWrt](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md#-openwrt)
 - [OpenWrt package recipe](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/Makefile)
-- [Security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md)
-- [Behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
+- Packaged starting configurations:
+  [`aismixer`](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/config.yaml)
+  and [`nmea_sproxy`](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/nmea_sproxy.config.yaml)
+  (the `main` copies; the recipe is unchanged since the `0.2.1-r4` build)

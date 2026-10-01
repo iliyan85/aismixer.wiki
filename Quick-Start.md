@@ -1,132 +1,50 @@
 # Quick Start
 
-This page shows the repository-checkout and conventional-Linux systemd
-workflows. Signed OpenWrt 25.12 APK/procd packages are published for `x86_64`
-and `mips_24kc`; use [OpenWrt Deployment](OpenWrt-Deployment) for repository
-installation, architecture selection, storage and extroot planning, serial
-drivers, and troubleshooting. Docker installation is not current project
-functionality and is not documented here.
+This page gets a first deployment working: one `aismixer` with a plain UDP
+input and a UDP output, then optionally one UDPSEC station. Deeper detail is on
+the linked pages.
 
-## Repository Mode
+## Choose a deployment
 
-From the main AISMixer repository:
+| Goal | Platform | Install from | Page |
+| --- | --- | --- | --- |
+| Run the mixer | Debian, Ubuntu, Raspberry Pi OS with systemd | Repository checkout | This page, then [Installation and Operations](Installation-and-Operations) |
+| Run a station proxy next to a receiver | Debian-family host such as a Raspberry Pi | The same repository checkout | [Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy) |
+| Run the mixer or a station proxy on a router | OpenWrt 25.12 (`x86_64`, `mips_24kc` feeds) | Signed APK feed | [OpenWrt Deployment](OpenWrt-Deployment) |
+| Try it without installing | Any host with Python 3 | Checkout, foreground | [Evaluate from a checkout](#evaluate-from-a-checkout) |
 
-```bash
-python3 aismixer.py
-```
+> **Version check.** A fresh `git clone` runs current `main`, which contains
+> unreleased UDPSECv2 session-continuity work. The OpenWrt feed publishes
+> `0.2.1-r4` packages built from the v0.2.1 release. Their UDPSEC wire formats
+> do not interoperate: keep both ends of every UDPSEC relation on the same
+> release line. See [Release and Compatibility](Release-and-Compatibility).
 
-The `aismixer` service loads `/etc/aismixer/config.yaml` when it exists. Otherwise it loads `config.yaml` from the current working directory.
+## 1. Install the mixer
 
-Both repository and installed workflows process direct `!AIVDM` and `!AIVDO` input in this order:
-
-```text
-UDP / UDPSEC producers
-    -> private bounded ingress queues (1024 items per input)
-    -> fan-in compatibility adaptation
-    -> bounded processing admission (1024 items)
-    -> capacity permit, then routing snapshot and target match
-    -> ProcessingWorkItem(IngressFrame, ProcessingSnapshot)
-    -> bytes-native scanning and ParsedSentence metadata
-    -> multipart assembly through feed_parsed_outcome() and metadata selection
-    -> deduplication
-    -> one ordered OutputBatch of exact immutable output bytes
-       -> empty: local completion
-       -> non-empty: bounded egress handoff (1 batch)
-          -> sequential numeric UDP egress through send_to_ids()
-          -> awaited local batch completion
-```
-
-A frame waiting for processing capacity has no bound routing state and can see
-a later routing replacement. An admitted work item keeps its bound snapshot.
-Full `aismixer` runtime stages wait and apply backpressure; this neither makes
-UDP reliable nor replays queued work after fail-fast termination.
-
-The Python assembler still materializes and stores sentence strings, but each
-fully formatted emitted sentence is encoded once as exact immutable bytes.
-Operator configuration and control continue to use named string targets;
-dense numeric egress IDs remain process-local. See
-[Data Representation, Processor, and Runtime Boundary](Data-Representation-and-Processing-Boundary)
-for the detailed representation boundaries.
-
-See the canonical
-[behavioural contract](https://github.com/iliyan85/aismixer/blob/main/BEHAVIORAL_CONTRACT.md)
-for exact processing semantics.
-
-## Installed Mode
-
-Install the repository-managed service and global CLI wrapper:
+On a systemd-based Debian-family host:
 
 ```bash
-bash ./install.sh
+sudo apt install python3-setproctitle python3-yaml python3-cryptography
+git clone https://github.com/iliyan85/aismixer
+cd aismixer
+./install.sh
 ```
 
-Then start and inspect the service:
+The installer runs as root or through `sudo`, stops early if a dependency is
+missing, and:
 
-```bash
-sudo systemctl start aismixer
-sudo systemctl status aismixer
-```
+- installs the runtime under `/opt/aismixer` and the CLI as
+  `/usr/local/bin/aismixerctl`;
+- seeds `/etc/aismixer/config.yaml`, `udp_alias_map.yaml`, and an empty
+  `authorized_keys.yaml` only where they do not already exist;
+- preserves existing configuration and keys; and
+- enables `aismixer.service` at boot but does **not** start it.
 
-The lifecycle scripts are privilege-aware:
+## 2. Write a minimal configuration
 
-- root runs privileged lifecycle operations directly;
-- a non-root user uses `sudo` when it is available;
-- a non-root user without `sudo` receives an early error.
-
-Installation enables `aismixer.service` but does not automatically start the `aismixer` service. Existing `/etc/aismixer` configuration, UDP alias maps, authorized station keys, and server keys are preserved. The update script refreshes installed runtime files and restarts the `aismixer` service. The uninstall script removes installed runtime files and the service but preserves `/etc/aismixer` by default. Use:
-
-```bash
-bash ./uninstall.sh --purge-config
-```
-
-only when configuration and keys should also be removed.
-
-## Secure Station Deployment
-
-UDPSEC is a coordinated endpoint deployment. The v0.2.0 `aismixer` secure
-listener and `nmea_sproxy` use authenticated ephemeral P-256 ECDHE and are not
-wire-compatible with the v0.1.0 handshake. There is no compatibility selector
-or automatic downgrade. Update both endpoints from the same v0.2.0-era source
-before expecting secure traffic to resume.
-
-For an existing installation:
-
-```bash
-# On the aismixer host, from the repository root:
-bash ./update.sh
-
-# On the station host, from the matching repository checkout:
-bash ./nmea_sproxy/update.sh
-sudo systemctl restart nmea_sproxy
-```
-
-The `aismixer` update script restarts the `aismixer` service. The proxy update
-script installs the current shared runtime modules and reloads systemd, but
-deliberately does not restart singleton, template, or manually run proxy
-processes; restart each deployed proxy after both sides are ready.
-
-Keep the existing out-of-band identity and trust setup:
-
-- `aismixer` retains its server key under `/etc/aismixer/keys/` and authorized
-  station public keys in `/etc/aismixer/authorized_keys.yaml`.
-- Each station retains `station_private.pem` and `station_public.pem` under
-  `/etc/nmea_sproxy/keys/`, plus the trusted `aismixer` public key as
-  `aismixer_public.pem`.
-- The `authorized_clients[].name` on `aismixer` must match the proxy
-  `station_id`.
-
-No identity-key rotation is required by the handshake cutover. Long-term
-identity keys authenticate fresh ephemeral keys; they are not ECDHE
-key-agreement inputs. A valid ServerHello creates candidate key material, but
-does not by itself establish the client session. Establishment finishes only
-after the encrypted sequence-zero ping/pong confirmation.
-
-For configuration examples, first installation, and troubleshooting, see
-[Secure UDP and nmea_sproxy](Secure-UDP-and-nmea-sproxy).
-
-## Minimal Legacy Broadcast Config
-
-Without a top-level `routing:` section, `aismixer` uses legacy broadcast mode: global deduplication and forwarding to every configured UDP forwarder.
+The seeded configuration listens broadly without allow-lists. Replace
+`/etc/aismixer/config.yaml` with a deliberate one before the first start
+(`sudoedit /etc/aismixer/config.yaml`):
 
 ```yaml
 station_id: mixstation_1
@@ -135,12 +53,183 @@ udp_inputs:
   - id: roof_receiver
     listen_ip: "0.0.0.0"
     listen_port: 17778
+    allow_from:
+      - 192.0.2.15      # the AIS receiver or application sending UDP
+      - 127.0.0.1       # local smoke test below
 
 forwarders:
-  - host: 203.0.113.10
-    port: 5000
-  - host: 127.0.0.1
+  - id: local_display
+    host: 127.0.0.1
     port: 19000
 ```
 
-Add `routing:` only when you want [Routing Engine](Routing-Engine) behavior.
+All addresses and ports are examples; choose your own. Without a `routing:`
+section, `aismixer` runs in legacy fan-out mode: it deduplicates globally and
+sends every accepted sentence to every forwarder. `allow_from` complements, but
+does not replace, the host firewall.
+
+Start and watch it:
+
+```bash
+sudo systemctl start aismixer
+sudo systemctl status aismixer
+sudo journalctl -u aismixer -f
+```
+
+## 3. Smoke test
+
+In one terminal on the mixer host, listen on the forwarder port (OpenBSD
+netcat syntax, Debian package `netcat-openbsd`):
+
+```bash
+nc -lu 127.0.0.1 19000
+```
+
+In another, send one AIS sentence to the input:
+
+```bash
+printf '!AIVDM,1,1,,A,13u?etPv2;0n:dDPwUM1U1Cb069D,0*24\r\n' | nc -u -w1 127.0.0.1 17778
+```
+
+The listener prints the sentence with an `aismixer` TAG block in front of it,
+carrying `s:mixstation_1` and a `c:` timestamp. Sending the identical sentence
+again within 30 seconds prints nothing: that is deduplication. If nothing
+arrives, see [Troubleshooting](Troubleshooting#no-input-traffic).
+
+## 4. Add a UDPSEC station (optional)
+
+UDPSEC authenticates the station and the mixer to each other and encrypts the
+link. It needs a secure listener on the mixer, an `nmea_sproxy` on the station,
+and manual exchange of public keys. Install both ends from the **same**
+source checkout.
+
+### On the mixer
+
+Add a secure listener to `/etc/aismixer/config.yaml`:
+
+```yaml
+sec_inputs:
+  - listen_ip: "0.0.0.0"
+    listen_port: 17779
+```
+
+Restart `aismixer`. With secure ingress configured and no server identity
+present, it creates `/etc/aismixer/keys/aismixer_private.pem` and
+`aismixer_public.pem`. Copy only `aismixer_public.pem` to the station through a
+trusted channel.
+
+### On the station
+
+```bash
+sudo apt install python3-setproctitle python3-yaml python3-cryptography python3-serial
+git clone https://github.com/iliyan85/aismixer
+cd aismixer
+./nmea_sproxy/install.sh
+sudo python3 /opt/nmea_sproxy/tools/aismixer_keys.py station \
+  --keys-dir /etc/nmea_sproxy/keys \
+  --station-id boat_001
+```
+
+The key tool creates the station identity and prints its compressed public
+value. Install the mixer key as `/etc/nmea_sproxy/keys/aismixer_public.pem`,
+then edit the relation in `/etc/nmea_sproxy/config.yaml`:
+
+```yaml
+input:
+  type: udp
+  listen_ip: "127.0.0.1"   # local receiver software sends UDP here
+  listen_port: 50000
+
+output:
+  type: udpsec
+  host: mixer.example.net
+  port: 17779              # must equal the mixer's sec_inputs listen_port
+
+station_id: boat_001
+```
+
+Keep the seeded key paths and timing values in the same file.
+
+> **Ports are operator-chosen.** This Wiki uses `17779` as its example UDPSEC
+> port on both ends and `17778` for plain UDP; these are project-chosen
+> documentation examples, not protocol defaults or registered ports. The
+> shipped files do not follow this choice yet: the seeded `nmea_sproxy`
+> configuration sends to `17777`, and the mixer's seeded configuration listens
+> for UDPSEC on `19999`, a known mismatch to be corrected separately in the
+> source repository. Whatever port you choose, set `output.port` on every
+> station to the mixer's actual `sec_inputs` port.
+
+For a serial or USB receiver, use an `input.type: serial` mapping instead; see
+[Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy#inputs).
+
+### Authorize and start
+
+On the mixer, add the station's printed public value to
+`/etc/aismixer/authorized_keys.yaml` under the same name, then restart
+`aismixer`:
+
+```yaml
+authorized_clients:
+  - name: boat_001
+    pubkey: <compressed-public-key-base64>
+```
+
+On the station (clock synchronized with NTP first):
+
+```bash
+sudo systemctl start nmea_sproxy.service
+sudo journalctl -u nmea_sproxy.service -f
+```
+
+Success is `Mutual ECDHE session confirmed.` on the station and
+`[+] Confirmed secure session for boat_001 @ ...` on the mixer. The station's
+traffic then has the routing identity `udpsec:boat_001`. Do not start an
+incomplete UDPSEC configuration: the unit restarts automatically and can loop
+on a persistent trust error.
+
+## 5. Inspect the running mixer (optional)
+
+Local control is off by default on Debian-family installs. Enable it in
+`/etc/aismixer/config.yaml` and restart:
+
+```yaml
+control:
+  unix:
+    enabled: true
+    socket_path: /run/aismixer/control.sock
+    socket_mode: "0660"
+```
+
+```text
+sudo aismixerctl
+aismixerctl> status
+aismixerctl> show statistics inputs
+aismixerctl> show statistics outputs
+aismixerctl> exit
+```
+
+See [Runtime Routing Control](Runtime-Routing-Control).
+
+## Evaluate from a checkout
+
+From the repository root, `python3 aismixer.py` runs the mixer in the
+foreground. It reads `/etc/aismixer/config.yaml` when that file exists and
+otherwise `config.yaml` in the current directory. The checkout's sample
+`config.yaml` enables a UDPSEC listener, which needs a valid server identity
+before startup; for a quick plain-UDP trial, use a configuration without
+`sec_inputs`, such as the one in step 2. `nmea_sproxy` runs manually with
+`python3 nmea_sproxy/nmea_sproxy.py --config <file>`, including on Windows with
+a `COMx` serial port.
+
+## Next steps
+
+- [Configuration](Configuration) and [Routing Engine](Routing-Engine) — named
+  targets, zones, and routes
+- [Installation and Operations](Installation-and-Operations) — updates,
+  uninstall, named proxy instances, serial devices
+- [UDPSECv2 Secure Transport](UDPSECv2) and
+  [Mobile Session Continuity](Mobile-Session-Continuity)
+- [Security Model](Security-Model) — what UDPSEC does and does not prove
+- [Troubleshooting](Troubleshooting)
+- Canonical [README](https://github.com/iliyan85/aismixer/blob/main/README.md)
+  and [`nmea_sproxy` operator guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md)

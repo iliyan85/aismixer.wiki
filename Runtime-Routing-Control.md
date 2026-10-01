@@ -142,8 +142,13 @@ aismixerctl --socket /custom/control.sock status
 
 `replace --file` accepts either a full config containing top-level `routing:` or a direct routing section containing only `zones:` and `routes:`. `routing: null` is not a replacement request; use `disable`.
 
-For an output filter, decimal digits select the exact numeric `target_id`; any
-other non-empty value selects the exact external target name.
+Run an unfiltered view first to discover filter values. An input filter matches
+the exact `SELECTOR` column: `<kind>-ingress:<index>` for an input without an
+`id`, or `<kind>-ingress:<index>:<id>` for a named one, such as
+`udp-ingress:0:station-a`. Selectors are address-independent; the `INPUT`
+column is a human-readable label and is never matched. For an output filter,
+decimal digits select the exact numeric `target_id`; any other non-empty value
+selects the exact external target name.
 
 ### Interactive mode
 
@@ -195,7 +200,8 @@ after the service stops. `/run/aismixer` is temporary runtime state, not
 persistent configuration.
 
 On OpenWrt, `/etc/init.d/aismixer` prepares `/run/aismixer` before registering
-the service with procd. See [OpenWrt Deployment](OpenWrt-Deployment).
+the service with procd, and the packaged configuration enables the control
+socket by default. See [OpenWrt Deployment](OpenWrt-Deployment).
 
 If `aismixer` is run outside that systemd unit, provide an equivalent parent
 directory for the configured socket path.
