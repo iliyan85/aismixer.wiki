@@ -45,10 +45,12 @@ may use an input ID, alias, or remote IP; UDPSEC routing uses the authenticated
 station ID. Plain UDP multipart correlation is therefore peer-endpoint based.
 UDPSEC correlation follows the session instead: fragments of one message still
 assemble together when they arrive across an in-session key refresh or an
-authenticated path migration. A fresh handshake by the same station from the
-same address keeps the namespace, so a routine reconnect does not split an
-in-flight message; a different authenticated station never joins another
-station's group.
+authenticated path migration. A re-handshake in which the same station
+replaces its still-live session from the same address and port keeps the
+namespace, so such a reconnect does not split an in-flight message. Fragments
+from a session that has already ended (expiry, close, capacity eviction, nonce
+exhaustion, or a mixer restart) are never combined with a new session's, and a
+different authenticated station never joins another station's group.
 
 ## Defaults and Runtime Limits
 

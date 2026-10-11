@@ -93,7 +93,10 @@ The same source-binding semantics apply: omitted lets the OS choose, the value m
 
 The deprecated top-level UDPSEC form (`remote_host`, `remote_port`, and
 `source_ip` without an `output:` mapping) is still accepted with a deprecation
-notice.
+notice. If it omits `remote_port`, the built-in default applies: `17779` in
+v0.3.0 but `19999` in v0.2.1, so an upgrade or rollback changes the destination
+port without any file change; check it against the mixer's `sec_inputs`
+`listen_port`.
 
 ## Addresses and UDPSEC sessions
 

@@ -13,14 +13,16 @@ operator CLI.
 
 | Item | Status |
 | --- | --- |
-| Latest tagged release | **v0.2.1** |
-| OpenWrt packages | **`0.2.1-r4`** for OpenWrt 25.12 (`x86_64`, `mips_24kc`), built from v0.2.1 |
-| Current `main` | Contains unreleased UDPSECv2 session continuity: session locator, key-epoch refresh, authenticated path migration, liveness recovery |
-| UDPSEC compatibility | Current `main` does not interoperate with v0.2.1 or `0.2.1-r4`; keep both ends on one release line |
+| Latest tagged release | **[v0.3.0](https://github.com/iliyan85/aismixer/releases/tag/v0.3.0)**, with UDPSECv2 session continuity: session locator, key-epoch refresh, authenticated path migration, liveness recovery |
+| OpenWrt packages | **`0.3.0-r1`** for OpenWrt 25.12 (`x86_64`, `mips_24kc`), a package revision of the v0.3.0 source |
+| UDPSEC compatibility | v0.3.0 and `0.3.0-r1` do not interoperate with v0.2.1 or `0.2.1-r4`; upgrade, and roll back, both ends of a relation together |
 
-This Wiki describes current `main` unless a page says otherwise. Release lines,
-the compatibility matrix, and upgrade advice are on
-[Release and Compatibility](Release-and-Compatibility).
+This Wiki describes v0.3.0 and its `0.3.0-r1` packages unless a page says
+otherwise. Release lines, the compatibility matrix, and upgrade and rollback
+advice are on [Release and Compatibility](Release-and-Compatibility). Session
+continuity keeps sessions, not data: UDPSEC never buffers or resends NMEA. What
+has been observed in the field, and what only in tests, is stated on
+[Mobile Session Continuity](Mobile-Session-Continuity#evidence-boundary).
 
 ## How the documentation fits together
 
@@ -82,9 +84,10 @@ Debian-family systemd and OpenWrt procd deployment.
 
 Not implemented: worker processes, IPC, or a native processor; persistent or
 hot-reloaded routing; remote authenticated control; non-UDP egress; geographic
-or MMSI filtering; long-term storage or analytics; AIS spoof or anomaly
-detection. See [Operational Boundaries](Known-Limitations) and
-[Roadmap](Roadmap).
+or MMSI filtering; long-term storage or analytics; persistent or distributed
+statistics; peer-to-peer routing exchange; buffering or retransmission of
+NMEA; AIS spoof or anomaly detection. See
+[Operational Boundaries](Known-Limitations) and [Roadmap](Roadmap).
 
 ## Project documents
 

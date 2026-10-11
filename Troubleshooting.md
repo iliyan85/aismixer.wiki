@@ -2,8 +2,8 @@
 
 This page is organized by what an operator sees. It covers `aismixer`,
 `nmea_sproxy`, UDPSEC sessions, and OpenWrt packages. Log lines quoted here are
-the current `main` wording; the v0.2.1 line and the `0.2.1-r4` packages may
-differ, especially for UDPSEC (see
+the v0.3.0 wording, which the OpenWrt `0.3.0-r1` packages also print; the
+v0.2.1 line and the `0.2.1-r4` packages may differ, especially for UDPSEC (see
 [Release and Compatibility](Release-and-Compatibility)).
 
 ## First checks
@@ -66,7 +66,10 @@ Identity errors fail closed rather than replacing keys:
   mismatch stops the relation. Repair with `--repair-public` only when the
   retained `station_private.pem` is the intended identity. Replacing the
   private key changes the station's identity and needs new authorization on
-  the mixer.
+  the mixer. On OpenWrt the first start after `apk add` normally creates the
+  pair already, so the key tool's plain `station` command then refuses and
+  suggests `--force`; never use `--force` on a valid identity, and print its
+  public value with `--repair-public` instead.
 
 ## Listener bind failure
 
@@ -102,6 +105,10 @@ Identity errors fail closed rather than replacing keys:
   `aismixerctl disable` to compare against legacy fan-out.
 - **Deduplication:** an identical sentence is forwarded once per scope within
   30 seconds. A test that repeats one fixed sentence sees only the first copy.
+- **Stale UDPSEC frames:** a UDPSEC frame that waited more than 20 seconds
+  between admission and processing is refused before assembly without a log
+  line; it shows only as a processor call without output. Plain UDP input is
+  not affected.
 - **Egress failures:** `egress_failed` above zero or failed dispatches in
   `aismixerctl show statistics outputs` point to an unreachable local route, a
   `source_ip` that is not local, or an address-family mismatch.
@@ -137,7 +144,7 @@ A bounded raw read with pySerial is shown in
 | Station: no response; mixer: `[!] Rejected <station>: timestamp out of window` | Clocks differ by more than 30 seconds | Synchronize both clocks with NTP; boards without a real-time clock need time sync before the proxy starts |
 | Station: no response; mixer: `[!] Handshake error ... invalid ClientHello packet format` or `... unsupported UDPSEC protocol version` | The endpoints are on different release lines | Put both ends on the same release line ([matrix](Release-and-Compatibility#udpsec-compatibility-matrix)) |
 | Station: `❌ Server signature verification failed.` | `remote_public_key` is not the intended mixer's key, or the output points at a different mixer | Install the correct mixer public key; never bypass verification |
-| Station: `⚠️ No session confirmation from server.` | The confirmation exchange was lost or rejected | Retried after `reconnect_delay`; if persistent, check return-path filtering and both logs |
+| Station: `⚠️ No session confirmation from server.` | The confirmation exchange was lost or rejected, or one end runs a development build from before v0.3.0 whose DATA framing predates key-epoch refresh | Retried after `reconnect_delay`; if persistent, check return-path filtering and both logs, and make sure neither end runs such a build |
 | Mixer: `[!] Rejected <station>: handshake replay` | The same signed ClientHello arrived twice | Usually a duplicated datagram; repeated occurrences deserve investigation |
 
 A successful establishment shows `[+] Confirmed secure session for <station> @ <address>`
@@ -148,7 +155,7 @@ on the mixer and `Mutual ECDHE session confirmed.` on the station.
 | What you see | Meaning | Action |
 | --- | --- | --- |
 | `Secure session liveness suspect: keepalive ping #N ...` followed by `... liveness recovered ...` | A ping or pong was lost and recovered in the same session (Class A) | None; occasional events are normal on mobile links |
-| `liveness suspect` repeating, then `Secure session liveness unresolved; starting authenticated re-handshake.` | No authenticated answer for `peer_timeout` | Check return-path firewall and NAT state and mixer reachability; a mixer restart also causes this, and the fresh handshake is the correct recovery |
+| `liveness suspect` without `recovered`, then `Secure session liveness unresolved; starting authenticated re-handshake.` | No authenticated answer for `peer_timeout` | Check return-path firewall and NAT state and mixer reachability; a mixer crash, or a restart whose close was lost, also causes this, and the fresh handshake is the correct recovery |
 | `Secure ... failed transiently (...); keeping the session ...` / "Network is unreachable" | The local interface or route is missing, for example during a Wi-Fi or cellular switch | Short episodes keep the session. A persistent one ends at `peer_timeout`, after which `Handshake send error` repeats every `reconnect_delay` until the network returns |
 | Mixer: `[!] Secure listener recv contained ...` | An ICMP-derived reset or refusal surfaced on receive | Logged and ignored; it is not evidence about any session |
 | Mixer: `[+] Path candidate OPENED ...` then `[+] Path migration COMMITTED ... old=... new=...`; station: `Secure session path migration acknowledged by peer.` | A completed authenticated migration (Class B) | None |
@@ -175,6 +182,12 @@ one DATA packet, so at a steady 20 sentences per second a single epoch reaches
   `/run/aismixer/control.sock` (use `--socket`), the caller lacks permission on
   the socket (root-owned `0660` by default), or the service is not running.
   The control socket requires POSIX Unix-domain sockets.
+- **Every command reports `Unsupported routing control response version.`**
+  (exit status 5 for a one-shot command): `aismixerctl` and the running
+  `aismixer` use different control-protocol versions (v0.3.0 uses `2`, v0.2.1
+  `1`). Use the `aismixerctl` from the same release, and restart `aismixer`
+  after an upgrade or rollback; OpenWrt package hooks may leave the old process
+  running.
 - **`stale_generation` on `replace` or `disable`:** another writer changed
   routing. Read `aismixerctl status` again and retry deliberately with the
   current generation; the CLI never retries by itself.
@@ -189,16 +202,17 @@ one DATA packet, so at a steady 20 sentences per second a single epoch reaches
 
 | Symptom | Check |
 | --- | --- |
-| `apk` cannot find packages or reports architecture conflicts | Use the feed architecture shown in `/etc/apk/repositories.d/distfeeds.list` (for example `mips_24kc`), not `apk --print-arch` |
-| Signature or trust errors | Install the repository key in `/etc/apk/keys/` and compare its SHA-256; never use `--allow-untrusted` |
+| `apk` cannot find packages or reports architecture conflicts | Use the feed architecture shown in `/etc/apk/repositories.d/distfeeds.list` (for example `mips_24kc`), not `apk --print-arch`; AISMixer feeds are published only for `x86_64` and `mips_24kc` |
+| Signature or trust errors | Install the repository key in `/etc/apk/keys/` and compare its SHA-256 with the value on [OpenWrt Deployment](OpenWrt-Deployment); never use `--allow-untrusted`. A package file given to `apk add` by path, as in a rollback, is trusted only through its own signature: `UNTRUSTED signature` means it is unsigned or not signed by a trusted key; use only files that `apk verify` reports as `OK` |
 | Installation fails for lack of space | Check `df -h /`; Python and its dependencies need far more space than a minimal image; consider extroot |
-| `aismixer` started during `apk add` | Expected: package hooks enable and start services. Stop it, configure, provision UDPSEC trust, then start |
+| `aismixer` started during `apk add` | Expected: package hooks enable and start services, and the seeded listeners are broad and have no `allow_from`, so apply firewall rules or isolation before `apk add`. Stop it, configure, provision UDPSEC trust, then start |
 | `Configuration preflight failed; service not started: ...` and `Skipping singleton relation after failed preflight: ...` | The `nmea_sproxy` relation's configuration or UDPSEC identity and trust is incomplete; fix it and run `/etc/init.d/nmea_sproxy restart` |
 | `No nmea_sproxy relations started; all N configured relations were invalid` | Every configured relation failed preflight |
 | A named relation does not appear | The file must be a regular `/etc/nmea_sproxy/instances/<name>.yaml` with a name matching `[A-Za-z0-9][A-Za-z0-9_.-]*`, must not be `instance1` while the singleton runs, and needs an init-service restart after being added |
 | No `/dev/ttyACM*` or `/dev/ttyUSB*` | The USB-serial kernel driver is missing; install the matching `kmod` package |
 | Commands take seconds to start | Normal Python import latency on small targets; it is not per-packet cost |
-| UDPSEC never establishes with a current-source peer | `0.2.1-r4` does not interoperate with current `main`; see [Release and Compatibility](Release-and-Compatibility) |
+| After an upgrade or rollback, a stopped service is running, or a running one still behaves like the old revision | Expected: upgrade and rollback hooks keep the boot enable state and only run `start`, and procd restarts a running instance only if its command or a watched configuration file changed. After checking configuration, ports, and keys, run `/etc/init.d/aismixer restart` or `/etc/init.d/nmea_sproxy restart` for each service that should run, and the matching `stop` for each that should stay stopped |
+| UDPSEC never establishes after an upgrade or rollback, or with a peer installed from source | Both ends must be on the same release line: `0.2.1-r4` (v0.2.1) does not interoperate with `0.3.0-r1` or a v0.3.0 source install, so upgrade or roll back the mixer and its stations together. Matching versions alone are not enough: every station's UDPSEC destination port must equal the mixer's `sec_inputs` `listen_port`. Never-edited configuration files may have been replaced by the incoming defaults (17779 in `0.3.0-r1`; 19999 on the mixer and 17777 on stations in `0.2.1-r4`), edited ones keep their ports with the new default saved beside them as `.apk-new`, and a legacy-form station configuration without `remote_port` follows the built-in default (17779 in v0.3.0, 19999 in v0.2.1). See [Release and Compatibility](Release-and-Compatibility) |
 
 More detail: [OpenWrt Deployment](OpenWrt-Deployment).
 

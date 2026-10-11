@@ -174,7 +174,7 @@ Section 11 of the canonical contract is its largest part. In outline:
 
 | Contract topic | Summary | Wiki page |
 | --- | --- | --- |
-| Protocol identity | UDPSEC protocol version `2`; no negotiation, downgrade, or legacy parser; epoch-aware DATA framing; both endpoints upgraded together | [UDPSECv2](UDPSECv2) |
+| Protocol identity | UDPSEC protocol version `2`; no negotiation, downgrade, or legacy parser; epoch-aware DATA framing; both endpoints upgraded and rolled back together | [UDPSECv2](UDPSECv2) |
 | Ownership layers | `LogicalSession`, its current `CryptoEpoch`, and its `PathState` are separate layers | [UDPSECv2: session model](UDPSECv2#session-model) |
 | Identity | Pending candidates are keyed by listener and exact peer address; active sessions by listener and mixer-issued session locator | [UDPSECv2](UDPSECv2#session-model) |
 | Establishment | Signed ClientHello and ServerHello, pending state, strict encrypted sequence-zero confirmation, then promotion; a pending candidate never disturbs an active session | [UDPSECv2: establishment](UDPSECv2#session-establishment) |
@@ -182,8 +182,9 @@ Section 11 of the canonical contract is its largest part. In outline:
 | Liveness | One outstanding ping, same-sequence retransmission, terminal bound at last authenticated evidence plus `peer_timeout`, evidence before verdict | [Mobile Session Continuity](Mobile-Session-Continuity#class-a--liveness-recovery) |
 | Key-epoch refresh | Four authenticated control messages renew keys inside the same session | [UDPSECv2: key-epoch refresh](UDPSECv2#key-epoch-refresh) |
 | Path migration | One candidate, return-routability proof, bounded challenge retransmission, atomic commit, short retired-path grace | [Mobile Session Continuity](Mobile-Session-Continuity#class-b--authenticated-path-migration) |
-| Composition (11.1–11.3) | Migration, refresh, and lifecycle bindings; adversarial hardening; end-to-end continuity | [Mobile Session Continuity](Mobile-Session-Continuity#how-the-mechanisms-compose) |
+| Composition (11.1–11.3) | Migration, refresh, and lifecycle bindings; adversarial hardening; end-to-end continuity across a simulated NAT/CGNAT path change | [Mobile Session Continuity](Mobile-Session-Continuity#how-the-mechanisms-compose) |
 | Field diagnostics (11.4) | Observed-endpoint and path-generation display, migration log lines | [UDPSECv2: observing sessions](UDPSECv2#observing-sessions) |
+| Recovery baseline (11.5) | Separates liveness recovery, path migration, and fresh establishment, and fixes how they compose (retries with epoch refresh, retries and expiry with terminal liveness, listener shutdown, load); the recovery baseline it cross-references adds no guarantee. Field evidence: same-path liveness recovery from one road run with an earlier development build; path migration only from project tests | [Mobile Session Continuity: evidence boundary](Mobile-Session-Continuity#evidence-boundary) |
 
 Network policy is checked before any secure-state clock read, cryptography,
 cleanup, or mutation. Monotonic time owns every local UDPSEC lifetime; wall time

@@ -126,7 +126,7 @@ exists today. See [Roadmap](Roadmap) and
 signed ClientHello (protocol version 2) with a fresh ephemeral P-256 key
     -> source policy, clock window, station authorization, signature check
     -> admit the handshake replay identity
-    -> derive independent C2S and S2C keys and mint a session locator
+    -> mint a session locator, then derive independent C2S and S2C keys
     -> install a pending session; any existing active session is untouched
     -> decrypt and strictly validate the C2S sequence-zero ping
     -> admit its nonce and promote pending to an active LogicalSession

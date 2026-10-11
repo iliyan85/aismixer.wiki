@@ -12,8 +12,10 @@ explicitly configured plain UDP inside a trusted network.
 
 The protocol itself is described in [UDPSECv2 Secure Transport](UDPSECv2) and
 [Mobile Session Continuity](Mobile-Session-Continuity). UDPSEC behaviour below
-is current `main`; the v0.2.1 line and the OpenWrt `0.2.1-r4` packages differ
-(see [Release and Compatibility](Release-and-Compatibility)).
+is that of v0.3.0, also shipped in the OpenWrt `0.3.0-r1` packages; the v0.2.1
+line and the OpenWrt `0.2.1-r4` packages differ and do not interoperate with
+it, so upgrade and roll back each mixer and its stations together (see
+[Release and Compatibility](Release-and-Compatibility)).
 
 ## Role and topology
 
@@ -122,11 +124,14 @@ output:
 
 UDPSEC output activates station identity, mixer trust, the authenticated
 handshake, encryption, replay protection, and liveness. Invalid identity or
-trust prevents the relation from starting. `17779` is this Wiki's
-project-chosen example UDPSEC port. The shipped files still use other values:
-the `nmea_sproxy` templates send to `17777` and the mixer's seeded
-configuration listens on `19999`, a known mismatch to be corrected separately.
-Always set `output.port` to your mixer's actual listener.
+trust prevents the relation from starting. `17779` is the project-chosen,
+configurable UDPSEC port: since v0.3.0 the `nmea_sproxy` templates, the mixer's
+seeded configuration, and the OpenWrt `0.3.0-r1` seeds all use it. The v0.2.1
+line and the `0.2.1-r4` seeds used `17777` on stations and `19999` on the
+mixer. Existing configuration files keep their ports across an upgrade, but a
+never-edited OpenWrt conffile may be replaced by the incoming default (and
+moved back on rollback). Always set `output.port` to your mixer's actual
+listener and check both ends after every upgrade or rollback.
 
 ### Explicit plain UDP
 
@@ -159,7 +164,9 @@ map, or remote IP). Plain UDP needs no keys and has no liveness exchange.
 Use explicit `input:` and `output:` mappings for every new configuration. The
 older top-level form (UDP listener fields at the top level, and
 `remote_host`/`remote_port` for UDPSEC) is still accepted with deprecation
-notices, but explicit mappings never borrow deprecated values.
+notices, but explicit mappings never borrow deprecated values. A legacy-form
+file without `remote_port`, an empty file, or a run with no configuration file
+uses the built-in destination port: `17779` in v0.3.0, `19999` in v0.2.1.
 
 The configuration file is chosen in this order: `--config PATH`, the
 `NMEA_SPROXY_CONFIG` environment variable, `/etc/nmea_sproxy/config.yaml`,
@@ -174,7 +181,7 @@ UDPSEC timing settings, all in seconds:
 | `keepalive_interval` | 30 | Interval between keepalive pings; also sets the retry interval `min(5, keepalive_interval)` |
 | `peer_timeout` | 90 | Time without authenticated evidence before a fresh handshake |
 | `session_refresh_interval` | 0 | In-session key-epoch refresh interval; `0` disables it |
-| `reconnect_delay` | 5 | Wait after a failed handshake, a socket error, or a peer close |
+| `reconnect_delay` | 5 | Wait after a failed handshake, a socket error, a peer close, or a `peer_timeout` with no ping outstanding |
 
 The full settings table, including `station_id` and key paths, is in the
 [canonical guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md#settings-and-defaults).
@@ -196,9 +203,12 @@ Provisioning workflow:
    sudo python3 /opt/nmea_sproxy/tools/aismixer_keys.py station \
      --keys-dir /etc/nmea_sproxy/keys --station-id boat_001
    ```
-   On OpenWrt the tool is `/usr/lib/aismixer/tools/aismixer_keys.py`. It
-   prints the compressed public value the mixer needs and refuses to overwrite
-   existing material without an explicit destructive option.
+   On OpenWrt the tool is `/usr/lib/aismixer/tools/aismixer_keys.py`, run as
+   root without `sudo`. It prints the compressed public value the mixer needs
+   and refuses to overwrite existing material. If the pair already exists (on
+   OpenWrt the package's first start normally creates it), print its public
+   value with the same command plus `--repair-public`; never use `--force` on
+   a valid identity.
 2. **Trust the mixer:** obtain the mixer's public key
    (`/etc/aismixer/keys/aismixer_public.pem`) through an authenticated channel
    and install it as `remote_public_key`. No tooling ever downloads, exchanges,
@@ -218,8 +228,10 @@ Key rules:
   are absent, the proxy may create the pair itself; a missing half, malformed
   or non-P-256 material, or a mismatched pair fails closed without repair.
   Custom or legacy key paths must already hold a usable key.
-- `--repair-public` re-derives `station_public.pem` from the private key; use
-  it only when the private key is known to be the intended identity.
+- `--repair-public` prints the station's public value. With a matching pair it
+  rewrites neither key and only resets their modes (`0600` and `0644`); a
+  missing or mismatched `station_public.pem` is rewritten from the private key,
+  so use it only when the private key is known to be the intended identity.
 - Replacing `station_private.pem` changes the station identity and requires
   new authorization on the mixer.
 - Never copy a station private key to the mixer. Repository example keys are
@@ -263,8 +275,12 @@ and [OpenWrt Deployment](OpenWrt-Deployment#nmea_sproxy-relations).
   error, because the 256-line queue drops the oldest entries. With the default
   5-second retry interval, a feed above about 50 lines per second can overflow
   it during one pause.
-- Cellular hotspots and CGNAT work through keepalives and mobile continuity;
-  keep plain UDP for trusted LANs and VPNs.
+- Keepalives and mobile continuity are designed for cellular hotspots and
+  CGNAT. Same-path recovery has field evidence from an earlier development
+  build; path migration has so far been shown only in tests over a simulated
+  network (see
+  [Mobile Session Continuity](Mobile-Session-Continuity#evidence-boundary)).
+  Keep plain UDP for trusted LANs and VPNs.
 
 ## Logs and status
 

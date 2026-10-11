@@ -5,13 +5,15 @@ station-side [`nmea_sproxy`](Secure-UDP-and-nmea-sproxy) and the `aismixer`
 secure listener (`sec_inputs`). It is a project-specific protocol, not an
 external standard. The current version is **UDPSECv2** (protocol version `2`).
 
-> **Release status.** This page describes the current `main` source. The
-> session-continuity parts (session locator, in-session key-epoch refresh,
-> authenticated path migration, and liveness recovery) are not yet in a tagged
-> release. The latest tagged release, v0.2.1, and the published OpenWrt
-> `0.2.1-r4` packages use an earlier wire format that does **not** interoperate
-> with current source builds. Keep both ends of a relation on the same release
-> line; see [Release and Compatibility](Release-and-Compatibility).
+> **Release status.** This page describes UDPSECv2 as released in v0.3.0,
+> including its session-continuity parts (session locator, in-session key-epoch
+> refresh, authenticated path migration, and liveness recovery). The OpenWrt
+> 25.12 `0.3.0-r1` packages for the `x86_64` and `mips_24kc` feeds are a
+> package revision of v0.3.0 and carry the same protocol. v0.2.1 and the earlier
+> OpenWrt `0.2.1-r4` packages use an earlier wire format that does **not**
+> interoperate with v0.3.0. Keep both ends of a relation on the same release
+> line, and upgrade or roll back both ends together; see
+> [Release and Compatibility](Release-and-Compatibility).
 
 Related pages: [Mobile Session Continuity](Mobile-Session-Continuity) explains
 how sessions survive packet loss and address changes, and
@@ -24,7 +26,7 @@ is normative for exact edge semantics.
 
 | Concern | UDPSECv2 behaviour |
 | --- | --- |
-| Endpoint identity | Long-term P-256 ECDSA key pairs for each station and for the mixer, provisioned manually |
+| Endpoint identity | Long-term P-256 ECDSA key pairs for each station and for the mixer; trust and station authorization are provisioned manually |
 | Establishment | Signed ephemeral P-256 ECDHE handshake, HKDF-SHA256, independent per-direction AES-256-GCM keys, encrypted confirmation |
 | Traffic protection | After confirmation, NMEA, keepalives, and every control message travel encrypted in one DATA channel |
 | Session identity | A mixer-issued session locator bound to the authenticated station, never the source IP address and port |
@@ -32,7 +34,7 @@ is normative for exact edge semantics.
 | Replay protection | Every admitted DATA nonce is retained for the life of its key epoch |
 | Liveness | Only authenticated, matching answers count; a missed answer is retried, not fatal |
 | Address change | Authenticated path migration after a return-routability proof |
-| Failure handling | Fail closed; recovery is always a fresh authenticated handshake |
+| Failure handling | Fail closed; recovery from a terminal failure is always a fresh authenticated handshake |
 | Fallback | None: no plaintext reset, no `NOSESSION`, no downgrade, no automatic plain UDP |
 | State | In memory and process-local; restarting either end needs a new session |
 
@@ -48,7 +50,8 @@ The mixer accepts a handshake only from a `station_id` listed in
 a reply only when it is signed by its configured mixer key. Trust material is
 never fetched, enrolled, or exchanged automatically, and there is no PKI,
 certificate, revocation, or algorithm negotiation. Long-term identity keys only
-sign handshake transcripts; they are never key-agreement inputs.
+sign handshake and key-epoch refresh transcripts; they are never key-agreement
+inputs.
 
 Provisioning is described in
 [`nmea_sproxy` identity and trust](Secure-UDP-and-nmea-sproxy#identity-and-trust).
@@ -64,8 +67,8 @@ ClientHello: version 2, station_id, timestamp,
                                                     timestamp within 30 s of mixer clock
                                                     station authorized, signature valid
                                                     handshake replay record admitted
-                                                    fresh ephemeral key, ECDHE, HKDF
                                                     mint session locator
+                                                    fresh ephemeral key, ECDHE, HKDF
                                                     install PENDING session
                                               <---- ServerHello: version 2, locator,
                                                       random, ephemeral key, signature
@@ -142,7 +145,9 @@ The authenticated associated data binds the prefix, the session locator, and
 the full 32-bit epoch generation. The one-byte epoch selector only chooses
 which live epoch to try; a packet re-labelled for another epoch fails
 authentication. Every send, including every retransmission, is freshly
-encrypted with a new random nonce; no datagram is ever cached and resent.
+encrypted with a new random nonce, with one exception: when the station
+retransmits the `REFRESH_INIT` of a pending refresh, the mixer re-sends its
+cached `REFRESH_REPLY` datagram unchanged.
 
 Plaintext, malformed, wrong-key, wrong-locator, or otherwise unauthenticated
 datagrams cannot create, confirm, extend, migrate, refresh, or close a session.
@@ -177,14 +182,17 @@ failure still leads to a fresh full handshake, not a refresh.
 
 ## Replay protection
 
-- Each receiver keeps a per-epoch replay ledger. Every admitted DATA nonce is
-  retained for the epoch's whole usable lifetime; nonces have no independent
-  TTL and are never evicted, so a replay is rejected for as long as its epoch
-  can still decrypt it.
+- The mixer keeps a per-epoch replay ledger for the station's DATA; replay
+  tracking is one-sided. Every admitted DATA nonce is retained for the epoch's
+  whole usable lifetime; nonces have no independent TTL and are never evicted,
+  so a replay is rejected for as long as its epoch can still decrypt it. The
+  station keeps no nonce ledger: it acts on a mixer reply only when the reply
+  matches what it is waiting for, and only once.
 - The ledger is bounded (100,000 nonces per epoch). When the **current**
   epoch's ledger is full, the next distinct packet fails closed: the session
-  is removed without any wire response and the station recovers through a
-  fresh authenticated handshake. Exhausting a pending or retiring epoch
+  is removed without any wire response, the station's pings go unanswered
+  until its `peer_timeout` bound starts a fresh authenticated handshake, and
+  NMEA sent meanwhile is lost. Exhausting a pending or retiring epoch
   discards only that epoch.
 - Each NMEA sentence and each keepalive from the station is one DATA packet.
   Without planned refresh a session has a single epoch, so after about
@@ -288,10 +296,12 @@ and [Troubleshooting](Troubleshooting) for log interpretation.
 
 ## Compatibility
 
-The current UDPSECv2 wire format does not interoperate with earlier builds,
-including v0.2.1 and the `0.2.1-r4` OpenWrt packages. There is no compatibility
-mode. Upgrade `aismixer` and every `nmea_sproxy` of a relation together, or keep
-them all on the same release line. The full matrix is on
+The UDPSECv2 wire format of v0.3.0 and the OpenWrt `0.3.0-r1` packages does not
+interoperate with earlier builds, including v0.2.1 and the `0.2.1-r4` OpenWrt
+packages. There is no compatibility mode, and matching ports alone do not make
+a mixed-version relation work. Upgrade `aismixer` and every `nmea_sproxy` of a
+relation together, roll them back together too, or keep them all on the same
+release line. The full matrix is on
 [Release and Compatibility](Release-and-Compatibility).
 
 ## Further reading

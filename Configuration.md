@@ -221,12 +221,19 @@ endpoints move to a newer release line; only the wire protocol changes.
 ## UDPSEC Endpoint Compatibility
 
 Run the `aismixer` secure listener and its `nmea_sproxy` stations from the same
-release line. Current `main` implements UDPSECv2 with session continuity and
-does not interoperate with v0.2.1 or the OpenWrt `0.2.1-r4` packages; v0.2.0
-and later releases do not interoperate with v0.1.0. There is no compatibility
+release line. v0.3.0 and the OpenWrt `0.3.0-r1` packages implement UDPSECv2
+with session continuity and do not interoperate with v0.2.1 or the OpenWrt
+`0.2.1-r4` packages, so upgrade and roll back both ends together; v0.2.0 and
+later releases do not interoperate with v0.1.0. There is no compatibility
 mode, negotiation switch, or automatic downgrade, and no protocol-selection
-setting. Listener, proxy, identity-key, and trusted-key settings carry over
-unchanged between these lines. See
+setting. Identity-key and trusted-key settings carry over unchanged between
+these lines, but check UDPSEC ports after every upgrade or rollback: v0.3.0
+seeds use 17779, earlier seeds used 19999 on the mixer and 17777 on stations,
+OpenWrt may replace a never-edited configuration file with the incoming
+default, and a legacy top-level station configuration without `output:` or
+`remote_port` follows the built-in default, 19999 in v0.2.1 and 17779 in
+v0.3.0. A nonzero `session_refresh_interval` now runs an in-session key-epoch
+refresh instead of a fresh handshake. See
 [Release and Compatibility](Release-and-Compatibility).
 
 See also the retained [Configuration Reference](Configuration-Reference) URL and [Operational Boundaries](Known-Limitations).

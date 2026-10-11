@@ -11,7 +11,7 @@
 | ingress | Input side of the `aismixer` service; currently direct UDP and UDPSEC listeners. |
 | egress | Output side of the `aismixer` service; currently UDP forwarders. |
 | UDPSEC | AISMixer's authenticated encrypted UDP transport used between `nmea_sproxy` and `aismixer`. |
-| ECDHE | Ephemeral Elliptic Curve Diffie-Hellman key agreement. UDPSEC creates fresh P-256 ephemeral keypairs for each handshake; long-term identity keys authenticate the transcript but do not derive the shared secret. |
+| ECDHE | Ephemeral Elliptic Curve Diffie-Hellman key agreement. UDPSEC creates fresh P-256 ephemeral keypairs for each handshake and each key-epoch refresh; long-term identity keys authenticate the transcript but do not derive the shared secret. |
 | C2S | Client-to-server direction. In UDPSEC, `nmea_sproxy` owns the directional AES-256-GCM key for encryption and `aismixer` owns it for decryption. |
 | S2C | Server-to-client direction. In UDPSEC, `aismixer` owns the directional AES-256-GCM key for encryption and `nmea_sproxy` owns it for decryption. |
 | `nmea_sproxy` | Station-side proxy that forwards one local UDP or serial input to one UDPSEC or explicit plain UDP output. |
@@ -57,7 +57,7 @@
 | active session | A confirmed `LogicalSession`, identified by listener and session locator rather than by address. Fully validated encrypted NMEA or ping traffic keeps it alive; it expires after 300 seconds without such traffic. |
 | sequence-zero confirmation | Encrypted C2S ping with exact integer sequence `0` that admits its nonce and promotes pending state; the server answers with an encrypted S2C sequence-zero pong. |
 | data nonce | Exact 12-byte AES-GCM nonce. Its replay identity is scoped to one key epoch's ledger, where it is retained for the epoch's whole usable lifetime with no TTL. |
-| UDPSECv2 | The current UDPSEC version (protocol version `2`), with session locators, key-epoch refresh, authenticated path migration, and liveness recovery. It does not interoperate with earlier builds. |
+| UDPSECv2 | The current UDPSEC version (protocol version `2`), released in v0.3.0 and shipped in the OpenWrt `0.3.0-r1` packages, with session locators, key-epoch refresh, authenticated path migration, and liveness recovery. It does not interoperate with earlier builds, including v0.2.1 and `0.2.1-r4`; upgrade and roll back both ends together. |
 | `LogicalSession` | The mixer's representation of one established station session: authenticated station, session locator, current key epoch, and path state. Only a fresh establishment creates a new one. |
 | session locator | Opaque 16-byte value minted by the mixer in ServerHello and carried in every DATA packet to select the session. It is bound into each packet's authentication but is a lookup hint, not a credential. |
 | key epoch | One generation of directional AES-256-GCM traffic keys with its own replay ledger (`CryptoEpoch` in the contract). |

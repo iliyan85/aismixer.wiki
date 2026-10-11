@@ -45,7 +45,9 @@ queue topology and backpressure semantics.
 The one long-lived `PythonDataPlaneProcessor` reports:
 
 - process calls that are completed, failed, or currently in flight;
-- successful calls with no output;
+- successful calls with no output, which also count UDPSEC frames refused
+  without a log line because they waited more than 20 seconds before
+  processing;
 - non-empty output batches and their total `ProcessorOutput` count; and
 - reset calls that are completed, failed, or currently in flight.
 
@@ -118,7 +120,7 @@ reset statistics nor affect routing. Conversely, routing status, replacement,
 and disable operations neither pull nor reset statistics.
 
 `aismixerctl` exposes the same views as `show statistics`,
-`show statistics inputs [INPUT]`, and
+`show statistics inputs [SELECTOR]`, and
 `show statistics outputs [OUTPUT]`. See
 [Runtime Routing Control](Runtime-Routing-Control) for protocol parameters,
 one-shot use, and the interactive shell.
@@ -143,7 +145,14 @@ UDPSEC session, key-epoch, and path-migration lifecycle counters belong to the
 secure-state component and are not part of the runtime statistics methods or
 `aismixerctl`. Operators observe UDPSEC sessions through the mixer's log lines
 (confirmed sessions, path candidates, challenge retries, committed migrations
-and refreshes) and through each station's `Runtime:` line. See
+and refreshes) and through each station's `Runtime:` line. The mixer's
+path-candidate, challenge-retry, `Path migration COMMITTED`, and path-expiry
+lines pass through a bounded best-effort queue: some can be lost without
+notice during bursts or blocked log output, and an `EXPIRED` line can appear
+up to about 30 seconds late, so a missing queued line proves nothing. The
+`[+] Committed UDPSEC path migration for ...` and
+`[+] Committed in-session epoch refresh for ...` lines are printed directly,
+not queued. See
 [UDPSECv2: observing sessions](UDPSECv2#observing-sessions) and
 [Troubleshooting](Troubleshooting).
 

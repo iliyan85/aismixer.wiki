@@ -19,7 +19,7 @@ This page distinguishes implemented behavior from opt-in behavior, programmatic 
 | Dedup `max_entries` | Python state-object option | Default and service wiring are `None`; not a YAML setting |
 | Assembly fragment/group limits | Python state-object options | Defaults and service wiring are `None`; not YAML settings |
 | Secure replay, session, key-epoch, path, and nonce-ledger limits | Implemented hard bounds | Separate code defaults; process-local and not YAML tuning keys |
-| UDPSECv2 session continuity | Implemented in current `main`; not yet released | Session locator, key-epoch refresh, authenticated path migration, liveness recovery; not in v0.2.1 or the `0.2.1-r4` packages |
+| UDPSECv2 session continuity | Implemented; released in v0.3.0 and the OpenWrt `0.3.0-r1` packages | Session locator, key-epoch refresh, authenticated path migration, liveness recovery; not in v0.2.1 or the `0.2.1-r4` packages, which do not interoperate with it |
 | Worker Readiness | Implemented | Bounded queues/backpressure, processor-instance ownership and reset, admission-time snapshot handoff, runtime metrics, and operator statistics; no worker processes |
 | Coordinator/workers and IPC | Later direction | No coordinator or dedicated ingress/processor/egress worker processes, cross-process supervision, or IPC |
 | Native processor | Future possibility only | The Python-side processor contract exists; no native API, ABI, binding, or implementation exists |
@@ -152,7 +152,8 @@ its bound snapshot.
   tests but not yet proven in a real roaming field event.
 - The v0.2.1 line and the `0.2.1-r4` packages have no path migration or
   liveness recovery, and their UDPSEC wire format does not interoperate with
-  current `main`.
+  v0.3.0 or the `0.3.0-r1` packages; upgrade and roll back both ends of a
+  relation together.
 - Later compromise of a long-term identity key does not by itself reconstruct
   completed session keys after old ephemeral private keys and raw shared
   secrets are gone. This forward-secrecy scope does not protect a compromised

@@ -163,8 +163,10 @@ The intended refresh cases are different:
   active ping or NMEA packet updates active last-seen time and
   least-recently-active order.
 
-UDPSEC liveness is encrypted ping/pong only; unencrypted control traffic does
-not refresh secure state.
+Station-side UDPSEC liveness evidence is authenticated only: a matching pong,
+the first verified reply or commit of a key-epoch refresh, or a matched
+`PATH_ACK`. Unauthenticated traffic never touches, extends, or refreshes secure
+state.
 
 An exact multipart duplicate may still carry a lower valid TAG `c`, a new TAG
 `g` observation, or eligible TAG `s` metadata. That metadata can refine

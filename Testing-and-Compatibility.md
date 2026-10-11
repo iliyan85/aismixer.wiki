@@ -57,7 +57,7 @@ The current suite covers:
 
 ## UDPSEC mobile recovery validation
 
-The UDPSECv2 continuity work in current `main` has its own acceptance suite
+The UDPSECv2 continuity work released in v0.3.0 has its own acceptance suite
 next to the regular tests. A fault-injection lab replays field-derived
 scenarios — lost pings and pongs, short blackholes, transient local network
 errors, address changes, and long outages — against the station forwarding
@@ -66,19 +66,23 @@ The work was reviewed independently before it was closed.
 
 | Area | Status |
 | --- | --- |
-| Class A, same-tuple liveness recovery | Project-test validated and **field observed** on a real road run |
-| Class B, live address-change migration | Project-test validated, including end-to-end runs; **not yet field proven** |
-| Class C, fresh establishment after terminal loss | Project-test validated and field observed |
+| Class A, same-tuple liveness recovery | Project-test validated and **field observed** on a real road run with an earlier development build, before the v0.3.0 tag |
+| Class B, live address-change migration | Project-test validated, including end-to-end tests over a simulated network; **not yet field proven** |
+| Class C, fresh establishment after terminal loss | Project-test validated and field observed with an earlier development build |
 
 Explicitly not verified, and not claimed:
 
 - behaviour on real sockets under real network load, and real CGNAT mapping
   lifetimes;
-- liveness recovery on OpenWrt, which does not yet ship it;
+- liveness recovery and path migration on OpenWrt: the `0.3.0-r1` packages
+  include them, but no verification there is documented;
 - the interaction of the input pause after a local send error with the real
   256-line serial queue; with the default 5-second retry interval, a feed above
-  about 50 lines per second can overflow it during one pause; and
-- a real `SIGTERM` delivered through the full `main()` path.
+  about 50 lines per second can overflow it during one pause;
+- a real `SIGTERM` delivered through the full `main()` path; and
+- a run on a physical Python 3.11 interpreter, as on Debian 12 and Raspberry
+  Pi OS 12; pre-3.12 `asyncio` cancellation behaviour was only emulated in
+  tests.
 
 Specialists can find the scenario matrix, evidence classes, and dated
 provenance in the

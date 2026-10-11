@@ -20,7 +20,13 @@ Adding `control:` or `control.unix:` without `enabled: true` does not enable the
 ## Protocol
 
 The transport is a POSIX Unix-domain socket using newline-delimited JSON
-frames. The control protocol is versioned. Current protocol version is `1`.
+frames. The control protocol is versioned. Current protocol version is `2`
+(v0.2.1 used `1`); it is unrelated to the UDPSEC protocol version. There is no
+negotiation or fallback: `aismixer` answers any other version with
+`unsupported_version`, and a mismatched `aismixerctl` fails every command with
+`Unsupported routing control response version.` Use the `aismixerctl` from the
+same release as the running `aismixer`, and restart `aismixer` after an upgrade
+or rollback (OpenWrt package hooks do not guarantee that restart).
 
 Supported methods:
 
@@ -146,7 +152,10 @@ Run an unfiltered view first to discover filter values. An input filter matches
 the exact `SELECTOR` column: `<kind>-ingress:<index>` for an input without an
 `id`, or `<kind>-ingress:<index>:<id>` for a named one, such as
 `udp-ingress:0:station-a`. Selectors are address-independent; the `INPUT`
-column is a human-readable label and is never matched. For an output filter,
+column is a human-readable label and is never matched. In v0.2.1 an input
+without an `id` had an address-bearing selector such as
+`udp-ingress:0:0.0.0.0:17778`; such a filter now returns an empty list rather
+than an error. For an output filter,
 decimal digits select the exact numeric `target_id`; any other non-empty value
 selects the exact external target name.
 
@@ -170,7 +179,7 @@ status
 replace --file FILE [--expected-generation N]
 disable [--expected-generation N]
 show statistics
-show statistics inputs [INPUT]
+show statistics inputs [SELECTOR]
 show statistics outputs [OUTPUT]
 help
 exit

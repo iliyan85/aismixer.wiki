@@ -13,11 +13,14 @@ the linked pages.
 | Run the mixer or a station proxy on a router | OpenWrt 25.12 (`x86_64`, `mips_24kc` feeds) | Signed APK feed | [OpenWrt Deployment](OpenWrt-Deployment) |
 | Try it without installing | Any host with Python 3 | Checkout, foreground | [Evaluate from a checkout](#evaluate-from-a-checkout) |
 
-> **Version check.** A fresh `git clone` runs current `main`, which contains
-> unreleased UDPSECv2 session-continuity work. The OpenWrt feed publishes
-> `0.2.1-r4` packages built from the v0.2.1 release. Their UDPSEC wire formats
-> do not interoperate: keep both ends of every UDPSEC relation on the same
-> release line. See [Release and Compatibility](Release-and-Compatibility).
+> **Version check.** v0.3.0, the latest tagged release, includes UDPSECv2
+> session continuity. A fresh `git clone` runs current `main`, which can move
+> ahead of it; `git checkout v0.3.0` before the installer pins the release. The
+> OpenWrt feeds (`x86_64`, `mips_24kc`) publish `0.3.0-r1` packages, a package
+> revision of the v0.3.0 source. v0.3.0 does not interoperate over UDPSEC with
+> v0.2.1 or OpenWrt `0.2.1-r4`: keep both ends of every UDPSEC relation on the
+> same release line, and upgrade or roll them back together. See
+> [Release and Compatibility](Release-and-Compatibility).
 
 ## 1. Install the mixer
 
@@ -101,7 +104,8 @@ arrives, see [Troubleshooting](Troubleshooting#no-input-traffic).
 UDPSEC authenticates the station and the mixer to each other and encrypts the
 link. It needs a secure listener on the mixer, an `nmea_sproxy` on the station,
 and manual exchange of public keys. Install both ends from the **same**
-source checkout.
+release line, for example two checkouts of the same revision, or a v0.3.0
+checkout with OpenWrt `0.3.0-r1` packages.
 
 ### On the mixer
 
@@ -131,7 +135,9 @@ sudo python3 /opt/nmea_sproxy/tools/aismixer_keys.py station \
 ```
 
 The key tool creates the station identity and prints its compressed public
-value. Install the mixer key as `/etc/nmea_sproxy/keys/aismixer_public.pem`,
+value. If it reports that the key files already exist, do not add `--force`,
+which replaces the identity; rerun the same command with `--repair-public`,
+which keeps the private key and prints its public value. Install the mixer key as `/etc/nmea_sproxy/keys/aismixer_public.pem`,
 then edit the relation in `/etc/nmea_sproxy/config.yaml`:
 
 ```yaml
@@ -148,16 +154,18 @@ output:
 station_id: boat_001
 ```
 
-Keep the seeded key paths and timing values in the same file.
+Keep the seeded key paths and timing values in the same file; for a busy
+station, see the `session_refresh_interval` note in
+[UDPSECv2: replay protection](UDPSECv2#replay-protection).
 
-> **Ports are operator-chosen.** This Wiki uses `17779` as its example UDPSEC
-> port on both ends and `17778` for plain UDP; these are project-chosen
-> documentation examples, not protocol defaults or registered ports. The
-> shipped files do not follow this choice yet: the seeded `nmea_sproxy`
-> configuration sends to `17777`, and the mixer's seeded configuration listens
-> for UDPSEC on `19999`, a known mismatch to be corrected separately in the
-> source repository. Whatever port you choose, set `output.port` on every
-> station to the mixer's actual `sec_inputs` port.
+> **Ports are operator-chosen.** This Wiki and the v0.3.0 seeded
+> configurations use `17779` as the UDPSEC port on both ends and `17778` for
+> plain UDP; these are project-chosen, configurable values, not registered
+> ports. Configurations seeded before v0.3.0 used `17777` on stations and
+> `19999` on the mixer. The Debian updaters keep existing files; OpenWrt keeps
+> edited ones but may replace a never-edited one with the incoming default, so
+> check both ends after an upgrade or rollback. Whatever port you choose, set
+> `output.port` on every station to the mixer's actual `sec_inputs` port.
 
 For a serial or USB receiver, use an `input.type: serial` mapping instead; see
 [Secure UDP and `nmea_sproxy`](Secure-UDP-and-nmea-sproxy#inputs).

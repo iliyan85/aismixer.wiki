@@ -7,10 +7,13 @@ ordinary mobile disruption where it can prove the peer is still the same
 authenticated endpoint, and falls back to a fresh authenticated handshake where
 it cannot.
 
-> **Release status.** Everything on this page is current `main` source
-> behaviour and is not yet in a tagged release. v0.2.1 and the OpenWrt
+> **Release status.** The behaviour on this page is in the v0.3.0 release and
+> in the OpenWrt `0.3.0-r1` packages built from it. v0.2.1 and the OpenWrt
 > `0.2.1-r4` packages end the session after one unanswered keepalive and treat
-> every address change as a new session. See
+> every address change as a new session, and they do not interoperate with
+> v0.3.0 over UDPSEC: upgrade and roll back the mixer and its stations
+> together. What has been observed in the field, and what only in tests, is
+> under [Evidence boundary](#evidence-boundary). See
 > [Release and Compatibility](Release-and-Compatibility).
 
 Protocol background is on [UDPSECv2 Secure Transport](UDPSECv2). Exact rules
@@ -65,7 +68,7 @@ ping on the session's active path with an encrypted pong.
 - **One terminal bound.** The session ends only when `peer_timeout` (default
   90 seconds) has passed since the last qualifying authenticated evidence.
   An answer that has already arrived when that deadline is checked is counted
-  first.
+  first; the station reads at most 16 waiting datagrams before deciding.
 - **Immediate fresh attempt.** If the bound is reached with a ping
   outstanding, the station ends the session and immediately makes one fresh
   handshake attempt; later failed attempts wait `reconnect_delay`. (If
@@ -85,7 +88,8 @@ the session by itself:
 
 - the sentence whose send failed is dropped and is not resent;
 - reading local input pauses for one retry interval, so unread lines wait in
-  the input adapter's own bounded queue;
+  the input adapter's own bounded queue, and a fast feed can overflow it and
+  lose lines;
 - a keepalive transmission then re-probes the path before input resumes; and
 - a persistent outage still ends at the `peer_timeout` bound.
 
@@ -119,7 +123,9 @@ mixer -> B : PATH_ACK
 Rules that keep migration safe:
 
 - **Authentication first.** Source policy (`allow_from`) is checked before
-  anything else. Off-path traffic gets one decryption attempt under the
+  anything else, so a mobile station needs a `sec_inputs` `allow_from` list
+  that covers every public address it may use, or no list. Off-path traffic
+  gets one decryption attempt under the
   session's *current* key epoch; a retiring or pending epoch can never open or
   prove a migration.
 - **One live candidate.** Each session has at most one candidate path. A
@@ -218,25 +224,34 @@ failed migration.
 | A, recovered | `Secure session liveness suspect: keepalive ping #N ...` then `... liveness recovered ...`; same `session` label, `observed` and `path_gen` unchanged | No path-candidate lines |
 | A, local errors | `Secure ... failed transiently (...); keeping the session ...` then `Secure session network path usable again ...` | — |
 | B | `Secure session path migration acknowledged by peer.`; same `session` label, new `observed`, higher `path_gen` | `[+] Path candidate OPENED ...`, possibly `[+] Path challenge RETRY n/4`, then `[+] Path migration COMMITTED ... old=... new=...` |
-| B, unproved | Repeated `liveness suspect` | `[+] Path candidate OPENED` then `[+] Path candidate EXPIRED` without `COMMITTED` |
+| B, unproved | `liveness suspect` without `recovered`; if no later candidate commits, the Class C lines at `peer_timeout` | `[+] Path candidate OPENED` then `[+] Path candidate EXPIRED` without `COMMITTED` |
 | C | `Secure session liveness unresolved; starting authenticated re-handshake.` or handshake errors, then `Mutual ECDHE session confirmed.`; new `session` label with `epoch=0 path_gen=0` | `[+] Confirmed secure session for <station> @ <address>` |
 
 Diagnostic lines never contain keys, nonces, or challenge tokens, and nothing
-displayed feeds back into liveness, migration, or keys. See
+displayed feeds back into liveness, migration, or keys. The mixer prints
+`[+] Committed UDPSEC path migration for <station> @ <address>` directly for
+every committed migration. Its path-candidate, challenge-retry,
+`Path migration COMMITTED`, and path-expiry lines go through a bounded
+best-effort queue: some can be lost during bursts or blocked log output, and
+an `EXPIRED` line can appear up to about 30 seconds late, so a missing queued
+line does not prove that nothing happened. See
 [Troubleshooting](Troubleshooting#liveness-and-migration) for actions.
 
 ## Evidence boundary
 
 | Behaviour | Status |
 | --- | --- |
-| Class A, same-tuple liveness recovery | **Field observed.** After liveness recovery was implemented, one logical session survived a complete road run; one keepalive exchange needed one retransmission and recovered inside the same session, with the observed public address and port unchanged and `path_gen=0`. |
+| Class A, same-tuple liveness recovery | **Field observed with an earlier development build.** With a build taken after liveness recovery was implemented but before the v0.3.0 tag (operator report), one logical session survived a complete road run; one keepalive exchange needed one retransmission and recovered inside the same session, with the observed public address and port unchanged and `path_gen=0`. |
 | Class B, live tuple-change migration | **Project-test validated, not yet field proven.** Unit and integration tests, plus end-to-end tests that drive the real `nmea_sproxy` and `aismixer` network loops together across a simulated NAT/CGNAT address change, cover bounded challenge retransmission, key refresh, and multipart reassembly across the change. No real roaming event has yet shown a live session migrating. |
-| Class C, fresh establishment after a long outage | **Field observed.** A deliberate multi-minute Wi-Fi loss ended in a fresh authenticated session once the network returned, with a new CGNAT public port. |
+| Class C, fresh establishment after a long outage | **Field observed with an earlier development build.** Before liveness recovery was implemented, a deliberate multi-minute Wi-Fi loss ended in a fresh authenticated session once the network returned, with a new CGNAT public port (operator report). |
 
 A planned roaming road test may add Class B field evidence later; it is useful
-evidence, not a release condition. The project does not claim lossless
-continuity, identical behaviour on every carrier or NAT, or that any session
-survives every outage. Specialists can find the dated provenance in the
+evidence, and it was not a condition of the v0.3.0 release. The recorded field
+runs predate the v0.3.0 tag and the OpenWrt `0.3.0-r1` packages, and no
+verification of liveness recovery or path migration on OpenWrt is documented.
+The project does not claim lossless continuity, identical behaviour on every
+carrier or NAT, or that any session survives every outage. Specialists can
+find the dated provenance in the
 [recovery baseline](https://github.com/iliyan85/aismixer/blob/main/tests/udpsec_recovery/UDPSEC_V2_RECOVERY_BASELINE.md#14-recovery-campaign-closure-mp4-a).
 
 ## Tuning notes
@@ -250,7 +265,9 @@ survives every outage. Specialists can find the dated provenance in the
   public port and is handled as a Class B candidate.
 - The mixer-side bounds (10-second candidate lifetime, four challenge sends,
   2-second spacing, 5-second retired grace, 300-second idle expiry) are fixed
-  process constants, not configuration.
+  process constants, not configuration. Because of the 300-second idle
+  expiry, a `peer_timeout` above 300 seconds cannot keep a session through a
+  longer outage.
 
 ## Further reading
 

@@ -7,14 +7,14 @@ This page covers feed selection, storage, safe installation, service
 lifecycle, UDPSEC trust provisioning, serial receivers, and updates.
 
 > **Package line and compatibility.** The published packages are
-> **`0.2.1-r4`**, built from the pinned **v0.2.1** release source. They predate
-> the UDPSECv2 session continuity in current `main` (session locator, key-epoch
-> refresh, path migration, and liveness recovery), and their UDPSEC wire format
-> does **not** interoperate with current source builds. Do not pair a packaged
-> station with a mixer installed from current `main`, or the reverse. Keep both
-> ends of every UDPSEC relation on the same release line. Packages containing
-> the newer work need a later release, at which the package recipe is repinned
-> and the feeds are rebuilt. See [Release and Compatibility](Release-and-Compatibility).
+> **`0.3.0-r1`**, a package revision of the signed **v0.3.0** release source,
+> in both the `x86_64` and `mips_24kc` feeds. They include UDPSECv2 session
+> continuity (session locator, key-epoch refresh, path migration, and liveness
+> recovery), and their UDPSEC wire format does **not** interoperate with v0.2.1
+> or the earlier `0.2.1-r4` packages. Keep both ends of every UDPSEC relation on
+> the same release line, and upgrade or roll back the mixer and all of its
+> stations together (see [Updates, rollback, and removal](#updates-rollback-and-removal)).
+> See [Release and Compatibility](Release-and-Compatibility).
 
 ## Supported scope
 
@@ -22,8 +22,8 @@ lifecycle, UDPSEC trust provisioning, serial receivers, and updates.
 | --- | --- |
 | OpenWrt version | 25.12 |
 | Feeds | `x86_64`, `mips_24kc` |
-| Package version | `0.2.1-r4` for `aismixer-common`, `aismixer`, and `nmea_sproxy` |
-| Source | Pinned v0.2.1 release commit |
+| Package version | `0.3.0-r1` for `aismixer-common`, `aismixer`, and `nmea_sproxy` |
+| Source | Pinned commit of the signed v0.3.0 release tag |
 | Runtime | Python 3 |
 | Service manager | procd, through `/etc/init.d/aismixer` and `/etc/init.d/nmea_sproxy` |
 | Repository | Signed APK v3 repository at `aismixer.net` |
@@ -36,12 +36,13 @@ lifecycle, UDPSEC trust provisioning, serial receivers, and updates.
 
 ## Package architecture versus feed architecture
 
-The packages declare `PKGARCH:=all` because their Python and shell payload is
-architecture-independent. That does not make them available in every feed: they
-depend on target-specific Python, cryptography, serial, and YAML packages from
-the official OpenWrt feeds. `x86_64` and `mips_24kc` are the feeds currently
-built, published, and validated; other targets are not intentionally excluded,
-but no other feed is published.
+The packages declare `PKGARCH:=all`, which APK records as `noarch`, because
+their Python and shell payload is architecture-independent. That does not make
+them available in every feed: they depend on target-specific Python,
+cryptography, serial, and YAML packages from the official OpenWrt feeds.
+`x86_64` and `mips_24kc` are the feeds currently built and published (see
+[Validation status](#validation-status) for what has been tested); other
+targets are not intentionally excluded, but no other feed is published.
 
 Select the AISMixer feed that matches the architecture of the **official
 OpenWrt feeds** configured on the device. Tools such as `apk --print-arch` may
@@ -81,8 +82,10 @@ on external storage, use storage that is stable and present at boot.
 | `nmea_sproxy` | Station proxy `/usr/bin/nmea_sproxy`, `/etc/init.d/nmea_sproxy` | `aismixer-common` of exactly the same version and revision, pySerial |
 
 `aismixer` and `nmea_sproxy` install independently; APK resolves
-`aismixer-common` automatically. The exact-revision pin keeps the shared runtime
-modules in lockstep with the service that imports them.
+`aismixer-common` automatically, so a station that needs only `nmea_sproxy`
+does not install `aismixer`. The exact-revision pin keeps the shared runtime
+modules on one device in lockstep with the services that import them; it does
+not keep a mixer and its stations on the same UDPSEC release line.
 
 Configuration and identity layout:
 
@@ -131,8 +134,10 @@ apk update
 ```
 
 This adds the feed without replacing other custom repositories. Once the key
-is trusted, APK signatures authenticate the repository and packages. Checking
-the fingerprint from the same HTTPS origin is a useful integrity check, not an
+is trusted, the signed index authenticates the repository and every package
+APK downloads from it; a package file given to `apk add` by path is trusted
+only through its own signature (see [Rollback](#rollback)). Checking the
+fingerprint from the same HTTPS origin is a useful integrity check, not an
 independent second trust channel. Never use `--allow-untrusted`, and do not run
 a blanket `apk upgrade` as part of an AISMixer installation.
 
@@ -140,7 +145,7 @@ a blanket `apk upgrade` as part of an AISMixer installation.
 
 **First-start safety.** OpenWrt package hooks enable **and start** the service
 during `apk add`, before you have reviewed anything. The packaged configuration
-listens broadly: UDPSEC on port 19999, plain UDP on 17778 (IPv4) and 17770
+listens broadly: UDPSEC on port 17779, plain UDP on 17778 (IPv4) and 17770
 (IPv6) without allow-lists, with local control enabled. Apply firewall rules or
 network isolation **before** installing, then stop the service immediately and
 configure it:
@@ -172,7 +177,9 @@ enables the control socket at `/run/aismixer/control.sock`; the CLI is
 
 ## Install `nmea_sproxy`
 
-Install the station proxy instead of, or alongside, the mixer:
+Install the station proxy instead of, or alongside, the mixer. Its package
+hook also enables and starts the service, so apply firewall rules or network
+isolation before installing here too:
 
 ```sh
 apk add nmea_sproxy
@@ -185,14 +192,13 @@ logread -e nmea_sproxy
 ```
 
 The seeded relation reads UDP on `::` port 50000 without `allow_from` and sends
-UDPSEC to the placeholder `192.0.2.10` port `17777`, while the packaged mixer
-configuration listens on 19999, a known mismatch in the shipped files to be
-corrected separately. This Wiki's examples use 17779 for UDPSEC. Ports are
-operator-chosen: make the mixer's `sec_inputs` port and every station's
-`output.port` agree, set `output.host` to the mixer, restrict the input, and
-set `station_id`. A fresh UDPSEC relation has no trusted mixer key, so its
-automatic first start fails preflight by design; installation alone does not
-create a working relation.
+UDPSEC to the placeholder `192.0.2.10` port `17779`, the port the packaged
+mixer configuration listens on (the earlier `0.2.1-r4` seeds used 17777 here
+and 19999 on the mixer). Ports are operator-chosen: make the mixer's
+`sec_inputs` port and every station's `output.port` agree, set `output.host` to
+the mixer, restrict the input, and set `station_id`. A fresh UDPSEC relation
+has no trusted mixer key, so its automatic first start fails preflight by
+design; installation alone does not create a working relation.
 
 ### `nmea_sproxy` relations
 
@@ -274,7 +280,10 @@ you trust:
      --repair-public
    ```
    If neither station file exists, run the same command without
-   `--repair-public` to generate the pair.
+   `--repair-public` to generate the pair. When the files exist, the plain
+   command refuses and suggests `--force`; never use `--force` on a valid
+   identity, because it replaces the station identity, which then needs new
+   authorization on the mixer.
 3. **Authorize the station on the mixer.** Add the printed value to the
    mixer's `/etc/aismixer/authorized_keys.yaml` under the station's exact
    `station_id`, then restart the mixer:
@@ -353,7 +362,7 @@ raw-input check. Stop any relation using the device first, and substitute the
 real path:
 
 ```sh
-python3 - <<'PY'
+python3 -I - <<'PY'
 import serial
 
 ser = serial.Serial(
@@ -376,7 +385,9 @@ PY
 
 `38400 8N1` is common for AIS receivers, but the receiver's own configuration
 is authoritative. Seeing `!AIVDM` or `!AIVDO` lines verifies the receiver, TTY,
-and pySerial path independently of `nmea_sproxy`. For optional diagnostics,
+and pySerial path independently of `nmea_sproxy`. Isolated mode (`-I`) keeps
+the current directory and `PYTHON*` environment variables out of the import
+path, as the packaged `nmea_sproxy` preflight does. For optional diagnostics,
 `apk add coreutils-stty` provides `stty -F /dev/ttyACM0 -a`; it is not a
 runtime dependency.
 
@@ -397,8 +408,14 @@ benchmark.
 
 ## Validation status
 
-The `mips_24kc` deployment path of the published package line has been
-validated end to end:
+| Item | Status |
+| --- | --- |
+| `0.3.0-r1` packages | Built from the signed v0.3.0 source and published in both signed feeds. No end-to-end or field validation of this package revision is documented. |
+| UDPSECv2 session continuity | In v0.3.0 and shipped in `0.3.0-r1`. Same-path liveness recovery has field evidence only from a road run with an earlier development build; path migration is validated only by project tests over a simulated network. No verification of either on OpenWrt is documented. See [Mobile Session Continuity](Mobile-Session-Continuity#evidence-boundary). |
+| Earlier package line on `mips_24kc` | Validated end to end as described below; recorded in August 2026, before UDPSECv2 and `0.3.0-r1`. |
+
+The earlier `mips_24kc` run covered this path, with the UDPSEC version of that
+package line:
 
 ```text
 physical AIS serial source
@@ -411,7 +428,8 @@ physical AIS serial source
 
 The run showed no processing failures or queue backpressure. It was a
 functional and operational validation, not a throughput or capacity benchmark,
-and it does not guarantee behaviour on every `mips_24kc` device.
+and it does not guarantee behaviour on every `mips_24kc` device. It does not
+validate `0.3.0-r1` or UDPSECv2 on OpenWrt.
 
 ## Operational checks
 
@@ -432,29 +450,128 @@ socket exists and answers. A deliberately disabled control socket is a valid
 configuration; the last two checks then fail as expected. Symptom-oriented help
 is in [Troubleshooting](Troubleshooting#openwrt-packages).
 
-## Updates and removal
+## Updates, rollback, and removal
 
-Refresh metadata and update only the AISMixer packages installed on the device:
+Update every AISMixer package installed on a device in **one** command from
+its configured feed, because `aismixer` and `nmea_sproxy` each require the
+identical `aismixer-common` revision. Run only the command that matches the
+packages the device already has: `apk add` would install a missing package,
+and its hook would enable and start it.
+
+| Device has | Update command |
+| --- | --- |
+| only `nmea_sproxy` | `apk --update-cache add --upgrade aismixer-common nmea_sproxy` |
+| only `aismixer` | `apk --update-cache add --upgrade aismixer-common aismixer` |
+| both | `apk --update-cache add --upgrade aismixer-common aismixer nmea_sproxy` |
+
+- **Upgrade both ends together.** `0.3.0-r1` does not interoperate over UDPSEC
+  with `0.2.1-r4` or other v0.2.1 builds, and matching ports alone do not make
+  a mixed pair work. Upgrade a mixer and all of its stations in one
+  maintenance window, and roll them back together. Do not use a global
+  `apk upgrade` as an AISMixer update procedure.
+- **Restart or stop each service explicitly.** The upgrade and rollback hooks
+  keep each service's boot enable or disable state and only run its `start`
+  action: a stopped service starts, and procd restarts a running one only if
+  its command or a watched configuration file changed, so it may keep running
+  the old code. After checking configuration, ports, and keys, run
+  `/etc/init.d/aismixer restart` or `/etc/init.d/nmea_sproxy restart` (which
+  restarts every relation) for each service that should run, and the matching
+  `stop` for any that should stay stopped. An `aismixer` still running the
+  other line's code also makes `aismixerctl` fail with
+  `Unsupported routing control response version.`
+- **Check configuration and ports.** An edited conffile is kept, with the
+  incoming default saved beside it as `<file>.apk-new`; a never-edited conffile
+  may be replaced by the incoming default. Upgrading from `0.2.1-r4` therefore
+  moves unedited seeds from UDPSEC 19999 (mixer) and 17777 (stations) to
+  17779, and a rollback moves them back. A legacy-form station configuration
+  without `remote_port` follows the built-in default instead: 17779 in v0.3.0,
+  19999 in v0.2.1. Afterwards, make every station's UDPSEC destination port
+  equal the mixer's `sec_inputs` `listen_port`. Endpoint keys and named
+  relation files are operator files and are never replaced. On a router first
+  installed from a package older than `0.2.1-r2`, also check
+  `/etc/aismixer/udp_alias_map.yaml` for developer lab aliases you did not add.
+
+### Rollback
+
+Roll back the mixer and its stations together, each device with one `apk add`
+of the previous revision's package files for the packages it has, then restart
+or stop each service and check ports as above. Three checks are easy to
+confuse:
+
+- the feed's signed `packages.adb` authenticates the index and what `apk`
+  downloads from the feed, not a file given to `apk add` by path;
+- such a file is trusted only through its own package signature and the keys
+  in `/etc/apk/keys`: keep only files that `apk verify` reports as `OK`, check
+  them again just before the rollback, and never add `--allow-untrusted`; and
+- a matching SHA-256 checksum only shows that two copies are identical.
+
+The feed indexes list only `0.3.0-r1`, and `apk fetch` saves only revisions the
+index lists, so it cannot retrieve `0.2.1-r4`, not even as `name=version`. For
+a rollback to v0.2.1, use `0.2.1-r4` files you saved and verified earlier, or
+download the archived signed files by exact file name from the device's feed
+directory, `https://aismixer.net/openwrt/25.12/<feed>/<package>-0.2.1-r4.apk`.
+Use `0.2.1-r4` only: other archived revisions are not rollback targets, and
+early ones may be unsigned. For a station with only `nmea_sproxy`, first
+download and verify the files:
 
 ```sh
-apk update
-apk add --upgrade aismixer
-apk add --upgrade nmea_sproxy
+AISMIXER_ARCH='x86_64'   # or 'mips_24kc', as for the feed
+mkdir -p /root/aismixer-0.2.1-r4
+for p in aismixer-common nmea_sproxy; do
+  wget -O "/root/aismixer-0.2.1-r4/$p-0.2.1-r4.apk" \
+    "https://aismixer.net/openwrt/25.12/${AISMIXER_ARCH}/$p-0.2.1-r4.apk"
+done
+apk verify /root/aismixer-0.2.1-r4/*.apk
 ```
 
-- `aismixer-common` is upgraded together with the services that pin it.
-- The upgrade hook stops and starts the service even if it was manually
-  stopped, while keeping its boot enable or disable state.
-- Declared conffiles keep operator configuration. Endpoint keys and named
-  relation files are operator files and are not replaced by an upgrade.
-- Do not use a global `apk upgrade` as an AISMixer update procedure.
+Continue only if every file reports `OK`; otherwise download the failing files
+again. Then install them in one command and restart:
+
+```sh
+apk add /root/aismixer-0.2.1-r4/aismixer-common-0.2.1-r4.apk \
+  /root/aismixer-0.2.1-r4/nmea_sproxy-0.2.1-r4.apk
+/etc/init.d/nmea_sproxy restart
+```
+
+If `apk add` fails part way, the rollback can stay half applied: run the same
+`apk add` again with intact, verified files before restarting.
+
+A rollback from files pins those revisions: a global `apk upgrade` leaves them
+in place, and the update command above moves them forward again. To prepare a
+later rollback to `0.3.0-r1`, save and verify its files right after installing
+or upgrading, while the feed still lists them:
+
+```sh
+mkdir -p /root/aismixer-rollback
+apk fetch --output /root/aismixer-rollback aismixer-common nmea_sproxy
+apk verify /root/aismixer-rollback/*.apk
+apk list --installed aismixer-common nmea_sproxy
+ls /root/aismixer-rollback
+```
+
+`apk fetch` saves the newest revision the index lists, not necessarily the
+installed one, so check that `ls` shows a file for every version that
+`apk list --installed` reports. Delete any file that `apk verify` does not
+report as `OK` before running `apk fetch` again: `apk fetch` keeps an existing
+file of the expected size, even a damaged one.
+
+On a device that also runs the mixer, add `aismixer` to both examples,
+including its file in the `apk add` command, and restart or stop it as
+described above. On a mixer with only `aismixer`, use `aismixer` in place of
+`nmea_sproxy` throughout. The
+[`nmea_sproxy` guide](https://github.com/iliyan85/aismixer/blob/main/nmea_sproxy/README.md#-update-and-uninstall)
+has the station-side details.
+
+### Removal and firmware upgrades
+
 - `apk del aismixer` or `apk del nmea_sproxy` stops, disables, and removes the
   service. There is no project-specific purge contract, so back up
   `/etc/aismixer` or `/etc/nmea_sproxy`, including keys, before removal.
-
-A later package release that contains the current UDPSEC work will change the
-wire format. When it is published, upgrade the mixer and all of its stations in
-the same maintenance window.
+- A firmware sysupgrade does not keep AISMixer keys or named relations
+  automatically: add `/etc/aismixer/keys/`, `/etc/nmea_sproxy/keys/`, and
+  `/etc/nmea_sproxy/instances/` to `/etc/sysupgrade.conf`, or keep a secure,
+  tested backup. If the keys are lost, the next start creates new identities,
+  and every affected relation then needs new trust and authorization.
 
 ## Package boundaries
 
@@ -480,4 +597,4 @@ fan-out and named routes, are the same as on other platforms (see
 - Packaged starting configurations:
   [`aismixer`](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/config.yaml)
   and [`nmea_sproxy`](https://github.com/iliyan85/aismixer/blob/main/packaging/openwrt/aismixer/files/nmea_sproxy.config.yaml)
-  (the `main` copies; the recipe is unchanged since the `0.2.1-r4` build)
+  (the `main` copies, which match the `0.3.0-r1` seeds)

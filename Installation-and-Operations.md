@@ -7,12 +7,15 @@ procd instead; see [OpenWrt Deployment](OpenWrt-Deployment). A Raspberry Pi is
 one deployment platform among others, typically as a station next to a
 receiver; nothing in AISMixer is specific to it.
 
-> **Which version you install.** A fresh `git clone` installs current `main`,
-> which includes unreleased UDPSECv2 session continuity. To match stations
-> running the OpenWrt `0.2.1-r4` packages, install from the `v0.2.1` tag
-> instead (`git checkout v0.2.1` before running the installer). Either way,
-> install the mixer and its UDPSEC stations from the same source; see
-> [Release and Compatibility](Release-and-Compatibility).
+> **Which version you install.** v0.3.0, the latest tagged release, includes
+> UDPSECv2 session continuity, and the OpenWrt `0.3.0-r1` packages are built
+> from the same source. A fresh `git clone` installs current `main`, which can
+> move ahead of the release; run `git checkout v0.3.0` before the installer to
+> install exactly the release. v0.3.0 does not interoperate over UDPSEC with
+> v0.2.1 or OpenWrt `0.2.1-r4` endpoints: install from the `v0.2.1` tag
+> (`git checkout v0.2.1`) only to keep or roll back a whole relation on that
+> line. Either way, run the mixer and its UDPSEC stations on the same release
+> line; see [Release and Compatibility](Release-and-Compatibility).
 
 Systematic verification of the installers, services, UDPSEC, and control
 socket on Linux and Raspberry Pi hosts is still listed as remaining
@@ -68,14 +71,15 @@ local control is effectively root-only until such a policy is defined.
 
 ### Before the first start
 
-The seeded configuration has broad listeners (UDPSEC on port 19999, plain UDP on
+The seeded configuration has broad listeners (UDPSEC on port 17779, plain UDP on
 17778 for IPv4 and 17770 for IPv6) without application allow-lists, and two
 example forwarders on `127.0.0.1`. Before starting, set listen addresses and
 ports, `allow_from`, forwarders, routing, host firewall rules, and UDPSEC
 authorization for the deployment. A minimal example is in
-[Quick Start](Quick-Start#2-write-a-minimal-configuration). This Wiki's UDPSEC
-examples use port 17779; whichever port the mixer listens on, every station's
-`output.port` must match it.
+[Quick Start](Quick-Start#2-write-a-minimal-configuration). The v0.3.0 seed and
+this Wiki's UDPSEC examples use port 17779; a configuration seeded before
+v0.3.0 keeps 19999, because updates preserve it. Whichever port the mixer
+listens on, every station's `output.port` must match it.
 
 ```bash
 sudoedit /etc/aismixer/config.yaml
@@ -109,8 +113,15 @@ systemctl status aismixer
 `update.sh` refreshes `/opt/aismixer`, the unit, and the CLI wrapper, reloads
 systemd, and runs `systemctl restart aismixer`. The restart also starts a
 service that was intentionally stopped. Configuration and keys under
-`/etc/aismixer` are not modified. Update UDPSEC stations in the same
+`/etc/aismixer` are not modified; on a host first installed before v0.3.0,
+check `/etc/aismixer/udp_alias_map.yaml` for developer lab aliases you did not
+add (v0.3.0 seeds an empty map). Update UDPSEC stations in the same
 maintenance window (see [Coordinated UDPSEC updates](#coordinated-udpsec-updates)).
+
+On a checkout of a release tag, such as after `git checkout v0.3.0`,
+`git pull --ff-only` fails because no branch is checked out. Run
+`git fetch --tags` and check out the new tag instead, then run the updater; use
+the same tag on the mixer and its stations.
 
 ### Uninstall
 
@@ -216,7 +227,11 @@ sudo systemctl restart nmea_sproxy.service
 
 `update.sh` refreshes the runtime, key helper, and unit files and reloads
 systemd. It does not change `/etc/nmea_sproxy`, and it neither restarts nor
-starts any relation: restart the singleton and each named instance yourself.
+starts any relation: restart every relation that should run (the singleton,
+each named instance, and any manually started process) yourself.
+`systemctl restart` also starts a stopped unit, so in a named-only deployment
+restart only the named instances, not `nmea_sproxy.service`. On a tag
+checkout, replace `git pull --ff-only` as described for the mixer above.
 
 `./nmea_sproxy/uninstall.sh` stops and disables the proxy units and removes the
 runtime and unit files, keeping `/etc/nmea_sproxy`. With `--purge-config` it
@@ -230,13 +245,27 @@ is no compatibility mode. A practical sequence:
 1. Plan one maintenance window for the mixer and all of its stations.
 2. Update the mixer with `./update.sh`; it restarts the service.
 3. Update every station with `./nmea_sproxy/update.sh` and restart each
-   relation.
-4. Confirm `Mutual ECDHE session confirmed.` on every station and
-   `[+] Confirmed secure session for <station> @ <address>` on the mixer.
+   relation that should run. Upgrade OpenWrt devices as described in
+   [OpenWrt Deployment](OpenWrt-Deployment#updates-rollback-and-removal): one
+   `apk` command per device that names only its installed AISMixer packages,
+   then restart each service that should run and stop each one that should
+   stay stopped.
+4. Check that every station's UDPSEC destination port (`output.port`, legacy
+   `remote_port`, or the built-in default, 17779 since v0.3.0) equals the
+   mixer's `sec_inputs` `listen_port`; a mixer configuration kept from v0.2.1
+   may still listen on `19999`.
+5. Confirm `Mutual ECDHE session confirmed.` on every station and
+   `[+] Confirmed secure session for <station> @ <address>` on the mixer. A
+   mixed-version pair instead logs
+   `Handshake error ... invalid ClientHello packet format` on the mixer and
+   `No response from server during handshake.` on the station, even with
+   matching ports.
 
-Updates keep identity keys, trusted public keys, authorization files, and
-configuration. To roll back, roll back the mixer and its stations together.
-Plain UDP is a separately configured trusted-network mode, not a recovery path.
+The Debian updaters keep identity keys, trusted public keys, authorization
+files, and configuration; on OpenWrt, a never-edited configuration file may be
+replaced by the incoming default. To roll back, roll back the mixer and its
+stations together. Plain UDP is a separately configured trusted-network mode,
+not a recovery path.
 
 ## Operational boundaries
 

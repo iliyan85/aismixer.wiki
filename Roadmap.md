@@ -27,15 +27,16 @@ The current Python service implements:
   session control;
 - hard-bounded UDPSEC handshake replay, pending-session, and active-session
   state, with DATA nonces retained for each key epoch's lifetime;
-- in current `main`, not yet in a tagged release: UDPSECv2 session continuity
-  with session locators, in-session key-epoch refresh, authenticated path
-  migration, and liveness recovery (see [UDPSECv2](UDPSECv2) and
-  [Mobile Session Continuity](Mobile-Session-Continuity));
+- since v0.3.0, also in the `0.3.0-r1` OpenWrt packages: UDPSECv2 session
+  continuity with session locators, in-session key-epoch refresh,
+  authenticated path migration, and liveness recovery (see [UDPSECv2](UDPSECv2)
+  and [Mobile Session Continuity](Mobile-Session-Continuity), including its
+  [evidence boundary](Mobile-Session-Continuity#evidence-boundary));
 - repository-managed conventional-Linux systemd and lifecycle-script support,
   including named `nmea_sproxy@<name>` instances;
-- signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK packages (`0.2.1-r4`,
-  built from v0.2.1) with procd integration for `aismixer` and for
-  `nmea_sproxy` singleton and named relations. See
+- signed OpenWrt 25.12 `x86_64` and `mips_24kc` APK packages (`0.3.0-r1`, a
+  package revision of the v0.3.0 source) with procd integration for
+  `aismixer` and for `nmea_sproxy` singleton and named relations. See
   [OpenWrt Deployment](OpenWrt-Deployment).
 
 Campaign C completed the current data-representation foundation:

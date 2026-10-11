@@ -97,9 +97,12 @@ udpsec:<authenticated-station-id>
 
 An established UDPSEC session is identified by its mixer-issued session
 locator, not by the station's address; the address is only the session's
-current path, which can move through authenticated path migration. Long-term
-station and `aismixer` P-256 identity keys authenticate fresh ephemeral keys;
-independent C2S and S2C keys protect DATA and encrypted control traffic. UDPSEC
+current path, which can move through authenticated path migration, but only
+to an address that the listener's `allow_from`, if set, admits (see
+[Network Endpoint Controls](Network-Endpoint-Controls#addresses-and-udpsec-sessions)).
+Long-term station and `aismixer` P-256 identity keys authenticate fresh
+ephemeral keys; independent C2S and S2C keys protect DATA and encrypted control
+traffic. UDPSEC
 frames use the session's assembly namespace as their multipart assembler
 identity, so reassembly follows the session rather than the address. See
 [UDPSECv2 Secure Transport](UDPSECv2).

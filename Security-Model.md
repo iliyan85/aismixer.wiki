@@ -7,8 +7,10 @@ report a vulnerability, follow the
 [security policy](https://github.com/iliyan85/aismixer/blob/main/SECURITY.md);
 do not use public issues or discussions.
 
-UDPSEC statements below describe current `main`. The v0.2.1 line shares the
-same identity model and cryptography but not session continuity (see
+UDPSEC statements below describe v0.3.0, which the OpenWrt `0.3.0-r1` packages
+ship. The v0.2.1 line, including the `0.2.1-r4` packages, shares the same
+identity model and cryptographic primitives but not session continuity, and
+its UDPSEC wire format does not interoperate with v0.3.0 (see
 [Release and Compatibility](Release-and-Compatibility)).
 
 ## Trust boundaries at a glance
@@ -20,7 +22,7 @@ same identity model and cryptography but not session continuity (see
 | Local receiver -> `nmea_sproxy` | None cryptographic; optional `allow_from` on UDP input | Physical and local network access to the station |
 | `aismixer` -> UDP destinations | None; egress is plain UDP | Network path to consumers |
 | Operator -> `aismixer` local control | Unix socket file ownership, group, and mode | Account and group management on the host |
-| AISMixer APK feed -> OpenWrt host | APK signatures under a trusted repository key | Installing the right key; never `--allow-untrusted` |
+| AISMixer APK feed -> OpenWrt host | Signed repository index under a trusted repository key; a package file given to `apk add` by path, as in a rollback, is trusted only through its own package signature | Installing the right key; using only package files that `apk verify` reports as `OK`; never `--allow-untrusted` |
 
 ## What UDPSEC protects
 
@@ -31,8 +33,10 @@ same identity model and cryptography but not session continuity (see
 - **Confidentiality and integrity** of NMEA payloads and all in-session control
   traffic (keepalives, close, key refresh, path migration) with AES-256-GCM
   under per-direction keys.
-- **Replay resistance within implemented bounds.** Every admitted DATA nonce is
-  remembered for the life of its key epoch; handshakes have their own bounded
+- **Replay resistance within implemented bounds.** The mixer remembers every
+  DATA nonce it admits from a station for the life of that key epoch; the
+  station keeps no nonce ledger and acts on a mixer reply only once, and only
+  if it matches what it is waiting for. Handshakes have their own bounded
   replay record.
 - **Authenticated liveness.** Only authenticated, matching answers count as
   evidence that the peer is reachable.
@@ -56,7 +60,10 @@ establish:
 - that an **endpoint is uncompromised** — anyone holding a station's private
   key is that station;
 - **complete denial-of-service resistance** — bounded state limits memory, but
-  does not stop floods;
+  does not stop floods, and UDPSEC rejection logging is not rate-limited: log
+  volume follows the sender's packet rate, and a log sink that falls behind
+  stalls all `aismixer` input (datagrams outside `allow_from` are dropped
+  without a log line);
 - **confidentiality of metadata** — peer IP addresses, packet timing, and
   packet sizes are visible on the network; and
 - confidentiality of the **station identifier**, which travels in cleartext in
@@ -77,8 +84,9 @@ the [Roadmap](Roadmap), not a current feature.
 | Emitted TAG `s` | Output metadata | Routing identity or proof of origin |
 
 A UDPSEC session is identified by its mixer-issued session locator, never by
-its address. A new address gains nothing without authentication and the
-mixer's return-routability proof.
+its address. A new address gains nothing without authentication, and it
+receives the session's replies only after the mixer's return-routability
+proof.
 
 UDPSEC authenticates the **proxy relation**, not the receiver behind it.
 Everything a station accepts from its local UDP listener or serial device is
@@ -109,7 +117,8 @@ physical access to serial receivers.
 - **Replacing the mixer key** requires installing the new public key on every
   station of that mixer.
 - **Replacing a station key** changes the station's identity and requires new
-  authorization.
+  authorization. Never use the key tool's `--force` on a valid identity; to
+  print an existing station's public value, use `--repair-public`.
 - Identity tooling fails closed on partial, malformed, or mismatched key pairs
   instead of silently generating replacements.
 
